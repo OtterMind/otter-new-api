@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -56,16 +57,33 @@ func GetPricing(c *gin.Context) {
 		}
 	}
 
+	userModelDiscounts := make(map[string]float64)
+	if userId := c.GetInt("id"); userId > 0 {
+		rawDiscounts, err := model.GetUserModelDiscountMap(userId)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if len(rawDiscounts) > 0 {
+			for _, item := range pricing {
+				if discount, _, ok := model.MatchUserModelDiscount(rawDiscounts, item.ModelName, helper.ResolveBillingModelName(item.ModelName)); ok {
+					userModelDiscounts[item.ModelName] = discount
+				}
+			}
+		}
+	}
+
 	c.JSON(200, gin.H{
-		"success":            true,
-		"data":               pricing,
-		"vendors":            model.GetVendors(),
-		"group_ratio":        groupRatio,
-		"usable_group":       usableGroup,
-		"supported_endpoint": model.GetSupportedEndpointMap(),
-		"auto_groups":        service.GetUserAutoGroup(userGroup),
-		"model_order":        service.BuildModelSquareOrder(pricing),
-		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
+		"success":              true,
+		"data":                 pricing,
+		"vendors":              model.GetVendors(),
+		"group_ratio":          groupRatio,
+		"usable_group":         usableGroup,
+		"user_model_discounts": userModelDiscounts,
+		"supported_endpoint":   model.GetSupportedEndpointMap(),
+		"auto_groups":          service.GetUserAutoGroup(userGroup),
+		"model_order":          service.BuildModelSquareOrder(pricing),
+		"pricing_version":      "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
 }
 

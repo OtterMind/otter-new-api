@@ -19,6 +19,19 @@ func quotaConversion(exprOutput float64, snap *BillingSnapshot) float64 {
 	}
 }
 
+// EffectiveGroupRatio returns the combined group and user-model discount
+// multiplier for this snapshot. Older snapshots without UserModelDiscount
+// default to GroupRatio unchanged.
+func (s *BillingSnapshot) EffectiveGroupRatio() float64 {
+	if s == nil {
+		return 1.0
+	}
+	if s.UserModelDiscount != nil {
+		return s.GroupRatio * *s.UserModelDiscount
+	}
+	return s.GroupRatio
+}
+
 // ComputeTieredQuota runs the Expr from a frozen BillingSnapshot against
 // actual token counts and returns the settlement result.
 func ComputeTieredQuota(snap *BillingSnapshot, params TokenParams) (TieredResult, error) {
@@ -35,7 +48,7 @@ func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, re
 	}
 
 	quotaBeforeGroup := quotaConversion(cost, snap)
-	afterGroup, clamp := common.QuotaRoundChecked(quotaBeforeGroup * snap.GroupRatio)
+	afterGroup, clamp := common.QuotaRoundChecked(quotaBeforeGroup * snap.EffectiveGroupRatio())
 	crossed := trace.MatchedTier != snap.EstimatedTier
 
 	result := TieredResult{

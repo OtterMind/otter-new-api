@@ -61,6 +61,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other.SetPublic("user_group_ratio", info.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
+	if info.PriceData.HasUserModelDiscount {
+		other.SetPublic("user_model_discount", info.PriceData.UserModelDiscount)
+	}
 	if info.IsModelMapped {
 		other.SetPublic("is_model_mapped", true)
 		other.SetPublic("upstream_model_name", info.UpstreamModelName)
@@ -160,6 +163,9 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 			other.SetPublic("model_ratio", bc.ModelRatio)
 		}
 		other.SetPublic("group_ratio", bc.GroupRatio)
+		if bc.UserModelDiscount != nil {
+			other.SetPublic("user_model_discount", *bc.UserModelDiscount)
+		}
 		if priceData := taskBillingContextPriceData(bc); priceData != nil {
 			for k, v := range priceData.OtherRatios() {
 				if !other.SetPublic(k, v) {
@@ -391,33 +397,34 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	modelName := taskModelName(task)
 
-	// 获取模型价格和倍率
-	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
-	// 只有配置了倍率(非固定价格)时才按 token 重新计费
-	if !hasRatioSetting || modelRatio <= 0 {
-		return false
-	}
-
-	// 获取用户和组的倍率信息
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
+	// Apply the submission terms together. Historical tasks without a user
+	// discount retain the existing ratio lookup and never acquire a new rule.
+	bc := task.PrivateData.BillingContext
+	userModelDiscount := bc.EffectiveUserModelDiscount()
+	var modelRatio, finalGroupRatio float64
+	if bc != nil && bc.UserModelDiscount != nil {
+		modelRatio, finalGroupRatio = bc.ModelRatio, bc.GroupRatio
+	} else {
+		var configured bool
+		modelRatio, configured, _ = ratio_setting.GetModelRatio(modelName)
+		if !configured {
+			return false
+		}
+		group := task.Group
+		if group == "" {
+			user, err := model.GetUserById(task.UserId, false)
+			if err != nil || user.Group == "" {
+				return false
+			}
 			group = user.Group
 		}
+		finalGroupRatio = ratio_setting.GetGroupRatio(group)
+		if special, ok := ratio_setting.GetGroupGroupRatio(group, group); ok {
+			finalGroupRatio = special
+		}
 	}
-	if group == "" {
+	if modelRatio <= 0 {
 		return false
-	}
-
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-
-	var finalGroupRatio float64
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
-	} else {
-		finalGroupRatio = groupRatio
 	}
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
@@ -426,14 +433,14 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		otherMultiplier = priceData.OtherRatioMultiplier()
 	}
 
-	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
-	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
+	// Saturate the combined charge before computing the settlement delta.
+	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * userModelDiscount * otherMultiplier)
 
 	reason := common.NewMessage("Recalculated from tokens: tokens {{tokens}}, model ratio {{model_ratio}}, group ratio {{group_ratio}}, other multiplier {{other_multiplier}}", map[string]any{
 		"tokens":           totalTokens,
 		"model_ratio":      fmt.Sprintf("%.2f", modelRatio),
 		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
-		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier),
+		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier*userModelDiscount),
 	})
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
 	return true

@@ -218,6 +218,30 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			model.InvalidatePricingCache()
 			t.Cleanup(model.InvalidatePricingCache)
 
+			require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}))
+			require.NoError(t, db.Create(&[]model.UserModelDiscount{
+				{UserId: 42, ModelName: "sh*", Discount: 0},
+				{UserId: 42, ModelName: "private-only", Discount: 0.4},
+			}).Error)
+			for _, id := range []int{42, 0, 43} {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+				ctx.Set("id", id)
+				GetPricing(ctx)
+				var response struct {
+					Success   bool               `json:"success"`
+					Discounts map[string]float64 `json:"user_model_discounts"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				require.True(t, response.Success)
+				if id == 42 {
+					assert.Equal(t, map[string]float64{"shared": 0}, response.Discounts)
+				} else {
+					assert.Empty(t, response.Discounts)
+				}
+			}
+
 			guest := pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", ""))
 			assert.Equal(t, []string{"default"}, guest["shared"].EnableGroup)
 			assert.Equal(t, []string{"all"}, guest["wildcard"].EnableGroup)

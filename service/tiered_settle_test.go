@@ -1176,3 +1176,43 @@ func TestSamePriceCacheReadsRemainInInput(t *testing.T) {
 		})
 	}
 }
+
+func TestTieredSettlePreservesUserModelDiscountAcrossAutoGroupSwitch(t *testing.T) {
+	discount := 0.5
+	snap := makeSnapshot(flatExpr, 1.0, 1000, 0)
+	snap.UserModelDiscount = &discount
+	snap.EstimatedQuotaBeforeGroup = 1000 // (1000 * 2 / 1e6) * 500000
+	snap.EstimatedQuotaAfterGroup = 500
+
+	info := &relaycommon.RelayInfo{
+		TieredBillingSnapshot: snap,
+		PriceData: types.PriceData{
+			GroupRatioInfo:       types.GroupRatioInfo{GroupRatio: 2.0},
+			UserModelDiscount:    0.5,
+			HasUserModelDiscount: true,
+		},
+	}
+
+	refreshed, err := refreshTieredBillingGroup(info)
+	require.NoError(t, err)
+	require.NotNil(t, refreshed)
+	assert.InDelta(t, 2.0, refreshed.GroupRatio, 1e-9)
+	require.NotNil(t, refreshed.UserModelDiscount)
+	assert.InDelta(t, 0.5, *refreshed.UserModelDiscount, 1e-9)
+	// Must be 1000 * 2.0 * 0.5 = 1000, never double-discounted.
+	assert.Equal(t, 1000, refreshed.EstimatedQuotaAfterGroup)
+
+	ok, actualQuota, result := TryTieredSettle(info, billingexpr.TokenParams{P: 1000, C: 200, Len: 1000})
+	require.True(t, ok)
+	require.NotNil(t, result)
+	// Raw before group: (1000*2 + 200*10) / 1e6 * 500000 = 2000; effective ratio = 2.0 * 0.5 = 1.0
+	assert.Equal(t, 2000, actualQuota)
+
+	// Zero discount yields 0 quota.
+	zeroDiscount := 0.0
+	info.PriceData.UserModelDiscount = 0.0
+	info.TieredBillingSnapshot.UserModelDiscount = &zeroDiscount
+	ok, actualQuota, _ = TryTieredSettle(info, billingexpr.TokenParams{P: 1000, C: 200, Len: 1000})
+	require.True(t, ok)
+	assert.Equal(t, 0, actualQuota)
+}

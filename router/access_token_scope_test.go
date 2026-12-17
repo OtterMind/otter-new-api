@@ -181,6 +181,33 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	}
 }
 
+func TestModelDiscountRoutesRequireAdminSession(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}))
+	engine := gin.New()
+	SetApiRouter(engine)
+	admin := model.User{Username: "pricing-admin", Role: common.RoleAdminUser, Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&admin).Error)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	raw := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: "review", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+	require.NoError(t, token.SetScopes([]string{"user:read", "user:write", "billing:read", "billing:write"}))
+	require.NoError(t, model.CreateUserAccessToken(admin.Id, &token, service.AccessTokenMaxPerUser))
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		req := httptest.NewRequest(method, "/api/user/123/model_discounts", nil)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		req = httptest.NewRequest(method, "/api/user/123/model_discounts", nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		rec = httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Contains(t, rec.Body.String(), "AUTH_SESSION_REQUIRED")
+	}
+}
+
 func TestAccessTokenCatalogCoversEveryPermission(t *testing.T) {
 	catalog := service.AccessTokenCatalog(1, common.RoleRootUser)
 	scopes := map[string]bool{}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -18,9 +19,12 @@ import (
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
@@ -802,3 +806,161 @@ func (s *priceTestReservation) GetPreConsumedQuota() int { return s.held }
 func (s *priceTestReservation) Reserve(quota int) error  { s.held = max(s.held, quota); return nil }
 
 func (s *priceTestReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+
+func TestModelPriceHelperAppliesUserModelDiscount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}, &model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 77, Username: "discount-user", Role: common.RoleCommonUser}).Error)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	prevDB := model.DB
+	prevRedis := common.RedisEnabled
+	model.DB = db
+	common.RedisEnabled = false
+	t.Cleanup(func() {
+		model.DB = prevDB
+		common.RedisEnabled = prevRedis
+	})
+
+	prices, ratios, groups := ratio_setting.ModelPrice2JSONString(), ratio_setting.ModelRatio2JSONString(), ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(prices))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(ratios))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(groups))
+	})
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":2}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"ratio-model":1,"free-ratio-model":1,"wildcard-model-v1":1}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"price-model":0.1}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":                `{"tiered-discount-model":"tiered_expr"}`,
+		"billing_setting.billing_expr":                `{"tiered-discount-model":"tier(\"base\", p * 4 + c * 8)"}`,
+		"quota_setting.pre_consume_multiplier":        "1",
+		"quota_setting.enable_free_model_pre_consume": "false",
+	}))
+
+	const userID = 77
+	_, err = model.ReplaceUserModelDiscounts(userID, common.RoleCommonUser, []model.UserModelDiscountInput{
+		{ModelName: "ratio-model", Discount: 0.5},
+		{ModelName: "free-ratio-model", Discount: 0},
+		{ModelName: "price-model", Discount: 0.8},
+		{ModelName: "tiered-discount-model", Discount: 0.5},
+		{ModelName: "wildcard-model-*", Discount: 1.5},
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name            string
+		modelName       string
+		perCall         bool
+		wantQuota       int
+		wantFree        bool
+		wantHasDiscount bool
+		wantDiscount    float64
+		wantGroupRatio  float64
+	}{
+		{
+			name:            "legacy token ratio multiplied by group ratio and discount",
+			modelName:       "ratio-model",
+			wantQuota:       1000, // 1000 * modelRatio(1) * groupRatio(2) * discount(0.5)
+			wantFree:        false,
+			wantHasDiscount: true,
+			wantDiscount:    0.5,
+			wantGroupRatio:  2,
+		},
+		{
+			name:            "zero discount makes model free",
+			modelName:       "free-ratio-model",
+			wantQuota:       0,
+			wantFree:        true,
+			wantHasDiscount: true,
+			wantDiscount:    0,
+			wantGroupRatio:  2,
+		},
+		{
+			name:            "fixed model price multiplied by group ratio and discount",
+			modelName:       "price-model",
+			wantQuota:       80000, // 0.1 * 500000 * 2 * 0.8
+			wantFree:        false,
+			wantHasDiscount: true,
+			wantDiscount:    0.8,
+			wantGroupRatio:  2,
+		},
+		{
+			name:            "tiered expression multiplied by group ratio and discount",
+			modelName:       "tiered-discount-model",
+			wantQuota:       2000, // (1000 * 4 / 1e6 * 500000) * 2 * 0.5
+			wantFree:        false,
+			wantHasDiscount: true,
+			wantDiscount:    0.5,
+			wantGroupRatio:  2,
+		},
+		{
+			name:            "wildcard surcharge applies cleanly",
+			modelName:       "wildcard-model-v1",
+			wantQuota:       3000, // 1000 * 1 * 2 * 1.5
+			wantFree:        false,
+			wantHasDiscount: true,
+			wantDiscount:    1.5,
+			wantGroupRatio:  2,
+		},
+		{
+			name:            "per-call helper applies discount",
+			modelName:       "price-model",
+			perCall:         true,
+			wantQuota:       80000, // 0.1 * 500000 * 2 * 0.8
+			wantFree:        false,
+			wantHasDiscount: true,
+			wantDiscount:    0.8,
+			wantGroupRatio:  2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{
+				UserId:          userID,
+				OriginModelName: tc.modelName,
+				UserGroup:       "default",
+				UsingGroup:      "default",
+			}
+
+			var priceData hosttypes.PriceData
+			if tc.perCall {
+				priceData, err = ModelPriceHelperPerCall(ctx, info)
+			} else {
+				priceData, err = ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
+			}
+			require.NoError(t, err)
+			if tc.perCall {
+				assert.Equal(t, tc.wantQuota, priceData.Quota)
+			} else {
+				assert.Equal(t, tc.wantQuota, priceData.QuotaToPreConsume)
+			}
+			assert.Equal(t, tc.wantFree, priceData.FreeModel)
+			assert.Equal(t, tc.wantHasDiscount, priceData.HasUserModelDiscount)
+			assert.InDelta(t, tc.wantDiscount, priceData.UserModelDiscount, 1e-9)
+			assert.InDelta(t, tc.wantGroupRatio, priceData.GroupRatioInfo.GroupRatio, 1e-9)
+			if info.TieredBillingSnapshot != nil {
+				require.NotNil(t, info.TieredBillingSnapshot.UserModelDiscount)
+				assert.InDelta(t, tc.wantDiscount, *info.TieredBillingSnapshot.UserModelDiscount, 1e-9)
+				assert.InDelta(t, tc.wantGroupRatio, info.TieredBillingSnapshot.GroupRatio, 1e-9)
+			}
+		})
+	}
+}

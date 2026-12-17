@@ -1705,3 +1705,96 @@ func TestPostTextConsumeQuotaLogsMissingUsageAsStructuredContent(t *testing.T) {
 		map[string]any{"key": "Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"},
 	}, other["content_parts"])
 }
+
+func TestPostTextConsumeQuotaAppliesUserModelDiscountAndPreservesGroupRatioLog(t *testing.T) {
+	truncate(t)
+	const (
+		userID    = 9901
+		channelID = 9901
+	)
+	seedUser(t, userID, 100000)
+	seedChannel(t, channelID)
+
+	tests := []struct {
+		name            string
+		modelName       string
+		discount        float64
+		wantQuota       int
+		wantLogDiscount float64
+		includeToolCall bool
+	}{
+		{
+			name:            "half discount applies to token billing",
+			modelName:       "discounted-text-model",
+			discount:        0.5,
+			wantQuota:       1500, // (1000 + 200*2.5) * modelRatio(1) * groupRatio(2) * discount(0.5)
+			wantLogDiscount: 0.5,
+		},
+		{
+			name:            "zero discount makes model free without minimum 1 quota",
+			modelName:       "discounted-text-model",
+			discount:        0,
+			wantQuota:       0,
+			wantLogDiscount: 0,
+		},
+		{
+			name:            "surcharge above 1 applies cleanly",
+			modelName:       "discounted-text-model",
+			discount:        1.5,
+			wantQuota:       4500, // (1000 + 200*2.5) * 1 * 2 * 1.5
+			wantLogDiscount: 1.5,
+		},
+		{
+			name:            "tool surcharge stays on group ratio while model is discounted",
+			modelName:       "gpt-4o",
+			discount:        0,
+			includeToolCall: true,
+			wantQuota:       common.QuotaFromFloat(operation_setting.GetToolPriceForModel(dto.BuildInToolWebSearchPreview, "gpt-4o") / 1000.0 * 2.0 * common.QuotaPerUnit),
+			wantLogDiscount: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			info := &relaycommon.RelayInfo{
+				UserId:          userID,
+				OriginModelName: tc.modelName,
+				UsingGroup:      "default",
+				StartTime:       time.Now(),
+				ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: channelID},
+				PriceData: hosttypes.PriceData{
+					ModelRatio:           1,
+					CompletionRatio:      2.5,
+					GroupRatioInfo:       hosttypes.GroupRatioInfo{GroupRatio: 2},
+					UserModelDiscount:    tc.discount,
+					HasUserModelDiscount: true,
+				},
+			}
+			if tc.includeToolCall {
+				require.Greater(t, tc.wantQuota, 0)
+				info.ResponsesUsageInfo = &relaycommon.ResponsesUsageInfo{
+					BuiltInTools: map[string]*relaycommon.BuildInToolInfo{
+						dto.BuildInToolWebSearchPreview: {ToolName: dto.BuildInToolWebSearchPreview, CallCount: 1},
+					},
+				}
+			}
+
+			PostTextConsumeQuota(ctx, info, &dto.Usage{
+				PromptTokens:     1000,
+				CompletionTokens: 200,
+				TotalTokens:      1200,
+			}, nil)
+
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, tc.wantQuota, log.Quota)
+
+			var other map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
+			assert.Equal(t, 2.0, other["group_ratio"], "logged group_ratio must stay unmodified")
+			assert.Equal(t, tc.wantLogDiscount, other["user_model_discount"])
+		})
+	}
+}

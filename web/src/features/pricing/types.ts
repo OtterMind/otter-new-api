@@ -81,6 +81,8 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   group_ratio?: Record<string, number>
+  /** Per-user exclusive discount multiplier for this model when configured */
+  user_model_discount?: number
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
@@ -133,6 +135,7 @@ export type PricingData = {
   vendors: PricingVendor[]
   group_ratio: Record<string, number>
   usable_group: Record<string, { desc: string; ratio: number }>
+  user_model_discounts?: Record<string, number>
   supported_endpoint: Record<string, string>
   auto_groups: string[]
   model_order?: ModelOrder

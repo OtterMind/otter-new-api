@@ -100,6 +100,37 @@ const model: PricingModel = {
 }
 const clients: QueryClient[] = []
 
+it('applies the model discount to dynamic group prices and retains zero ratios', () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsContent
+        model={{
+          ...model,
+          enable_groups: ['default', 'vip'],
+          user_model_discount: 0.5,
+        }}
+        groupRatio={{ default: 3, vip: 0 }}
+        usableGroup={{
+          default: { desc: '', ratio: 3 },
+          vip: { desc: '', ratio: 0 },
+        }}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={1}
+        tokenUnit='M'
+      />
+    </QueryClientProvider>
+  )
+  expect(screen.getAllByText('$0.33').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('$0').length).toBeGreaterThan(0)
+})
+
 it('shows nested task conditions and prices in detail and group tables without ambiguous log matches', () => {
   vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
   const client = new QueryClient({
@@ -802,4 +833,14 @@ it('summarises the model-level token price in list and card views when ordinary 
   expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument()
   expect(screen.queryByText(/providers/)).not.toBeInTheDocument()
   expect(screen.queryByText(/price not configured/)).not.toBeInTheDocument()
+})
+
+it('keeps small nonzero discounts distinguishable from free prices', () => {
+  render(
+    <ModelCard
+      model={{ ...model, user_model_discount: 0.00001 }}
+      onClick={vi.fn()}
+    />
+  )
+  expect(screen.getByText('Exclusive 0.00001x')).toBeVisible()
 })

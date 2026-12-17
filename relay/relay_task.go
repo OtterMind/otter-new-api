@@ -27,6 +27,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
@@ -314,10 +315,45 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 		groupRatioInfo := helper.HandleGroupRatio(c, info)
-		quota, clamp := common.QuotaRoundChecked(cost * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+		userModelDiscount, hasUserModelDiscount, err := helper.ResolveUserModelDiscount(info)
+		if err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "model_price_error", http.StatusServiceUnavailable)
+		}
+		effectiveGroupRatio := groupRatioInfo.GroupRatio * userModelDiscount
+		quota, clamp := common.QuotaRoundChecked(cost * common.QuotaPerUnit * effectiveGroupRatio)
 		noteTaskQuotaClamp(info, clamp)
-		priceData = types.PriceData{Quota: quota, QuotaToPreConsume: quota, GroupRatioInfo: groupRatioInfo}
-		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{BillingMode: billing_setting.BillingModeTieredExpr, ModelName: modelName, ExprString: exprStr, ExprHash: billingexpr.ExprHashString(exprStr), GroupRatio: groupRatioInfo.GroupRatio, EstimatedQuotaBeforeGroup: cost * common.QuotaPerUnit, EstimatedQuotaAfterGroup: quota, EstimatedTier: trace.MatchedTier, QuotaPerUnit: common.QuotaPerUnit, ExprVersion: billingexpr.ExprVersion(exprStr), TaskUsageBilling: true, UsageFacts: facts}
+		freeModel := !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume && effectiveGroupRatio == 0
+		if freeModel {
+			quota = 0
+		}
+		var snapshotDiscount *float64
+		if hasUserModelDiscount {
+			d := userModelDiscount
+			snapshotDiscount = &d
+		}
+		priceData = types.PriceData{
+			FreeModel:            freeModel,
+			Quota:                quota,
+			QuotaToPreConsume:    quota,
+			GroupRatioInfo:       groupRatioInfo,
+			UserModelDiscount:    userModelDiscount,
+			HasUserModelDiscount: hasUserModelDiscount,
+		}
+		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+			BillingMode:               billing_setting.BillingModeTieredExpr,
+			ModelName:                 modelName,
+			ExprString:                exprStr,
+			ExprHash:                  billingexpr.ExprHashString(exprStr),
+			GroupRatio:                groupRatioInfo.GroupRatio,
+			UserModelDiscount:         snapshotDiscount,
+			EstimatedQuotaBeforeGroup: cost * common.QuotaPerUnit,
+			EstimatedQuotaAfterGroup:  quota,
+			EstimatedTier:             trace.MatchedTier,
+			QuotaPerUnit:              common.QuotaPerUnit,
+			ExprVersion:               billingexpr.ExprVersion(exprStr),
+			TaskUsageBilling:          true,
+			UsageFacts:                facts,
+		}
 	} else {
 		priceData, err = helper.ModelPriceHelperPerCall(c, info)
 		if err == nil && relaysModel && !priceData.UsePrice {

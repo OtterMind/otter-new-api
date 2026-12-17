@@ -185,16 +185,29 @@ func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.B
 	}
 
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
-	if snap.GroupRatio == groupRatio {
+	effectiveRatio := relayInfo.PriceData.EffectiveGroupRatio()
+	discountChanged := false
+	if relayInfo.PriceData.HasUserModelDiscount {
+		discountChanged = snap.UserModelDiscount == nil || *snap.UserModelDiscount != relayInfo.PriceData.UserModelDiscount
+	} else if snap.UserModelDiscount != nil {
+		discountChanged = true
+	}
+	if snap.GroupRatio == groupRatio && !discountChanged {
 		return snap, nil
 	}
 
-	estimatedQuotaAfterGroup := snap.EstimatedQuotaBeforeGroup * groupRatio
+	estimatedQuotaAfterGroup := snap.EstimatedQuotaBeforeGroup * effectiveRatio
 	estimatedQuota, err := billingexpr.QuotaRoundStrict(estimatedQuotaAfterGroup)
 	if err != nil {
 		return nil, err
 	}
 	snap.GroupRatio = groupRatio
+	if relayInfo.PriceData.HasUserModelDiscount {
+		d := relayInfo.PriceData.UserModelDiscount
+		snap.UserModelDiscount = &d
+	} else {
+		snap.UserModelDiscount = nil
+	}
 	snap.EstimatedQuotaAfterGroup = estimatedQuota
 	return snap, nil
 }
@@ -216,10 +229,10 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 	if snap == nil {
 		return nil
 	}
-	if snap.GroupRatio == 0 {
+	if snap.EffectiveGroupRatio() == 0 {
 		// Paid-to-free keeps FreeModel as-is: FreeModel means "pre-consume was
 		// skipped", which is not true once a session exists, and settlement
-		// already yields 0 for a zero group ratio.
+		// already yields 0 for a zero effective group ratio.
 		return nil
 	}
 

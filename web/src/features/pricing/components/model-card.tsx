@@ -21,6 +21,7 @@ import { memo, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -269,6 +270,22 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     )
   }
 
+  const userModelDiscount = props.model.user_model_discount
+  let userDiscountBadgeLabel: string | null = null
+  if (
+    typeof userModelDiscount === 'number' &&
+    Number.isFinite(userModelDiscount) &&
+    userModelDiscount >= 0
+  ) {
+    if (userModelDiscount === 0) {
+      userDiscountBadgeLabel = t('Exclusive Free')
+    } else {
+      userDiscountBadgeLabel = t('Exclusive {{discount}}x', {
+        discount: String(userModelDiscount),
+      })
+    }
+  }
+
   return (
     <Card className='hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors'>
       <CardHeader className='flex flex-row items-start gap-3'>
@@ -333,7 +350,14 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           aria-label={t('Pricing')}
           className='mt-auto flex min-w-0 flex-col gap-1.5'
         >
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <ModelBillingModeBadge model={props.model} appearance='caption' />
+            {userDiscountBadgeLabel && (
+              <Badge variant='secondary' className='h-5 px-1.5 text-[11px]'>
+                {userDiscountBadgeLabel}
+              </Badge>
+            )}
+          </div>
           {dynamicSummary?.providerCount && (
             <span className='text-muted-foreground text-xs break-words'>
               {t('{{count}} providers', {

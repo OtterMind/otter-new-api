@@ -31,6 +31,8 @@ import type {
   UserFormData,
   ManageUserAction,
   ManageUserQuotaPayload,
+  UserModelDiscount,
+  UserModelDiscountInput,
   ApiResponse,
 } from './types'
 
@@ -266,4 +268,62 @@ export async function adminUnbindCustomOAuth(
     securityProofConfig(proofToken)
   )
   return res.data
+}
+
+// ============================================================================
+// Admin User Model Discount APIs
+// ============================================================================
+
+/**
+ * Get per-model discount rules configured for a user (admin)
+ */
+export async function getUserModelDiscounts(
+  userId: number
+): Promise<ApiResponse<UserModelDiscount[]>> {
+  const res = await api.get(`/api/user/${userId}/model_discounts`)
+  return res.data
+}
+
+/**
+ * Replace all per-model discount rules for a user (admin)
+ */
+export async function updateUserModelDiscounts(
+  userId: number,
+  items: UserModelDiscountInput[]
+): Promise<ApiResponse<UserModelDiscount[]>> {
+  const res = await api.put(`/api/user/${userId}/model_discounts`, { items })
+  return res.data
+}
+
+/**
+ * Load available model name suggestions for discount configuration.
+ */
+export async function getDiscountModelSuggestions(): Promise<string[]> {
+  const names = new Set<string>()
+  try {
+    const res =
+      await api.get<ApiResponse<Record<string, string[]>>>('/api/models')
+    if (res.data?.success && res.data.data) {
+      for (const models of Object.values(res.data.data)) {
+        for (const name of models) {
+          if (name) names.add(name)
+        }
+      }
+    }
+  } catch {
+    // Suggestions are optional; manual input and wildcards always work.
+  }
+  try {
+    const res = await api.get<ApiResponse<string[]>>(
+      '/api/channel/models_enabled'
+    )
+    if (res.data?.success && Array.isArray(res.data.data)) {
+      for (const name of res.data.data) {
+        if (name) names.add(name)
+      }
+    }
+  } catch {
+    // Admins without ChannelRead permission still have /api/models suggestions.
+  }
+  return [...names].sort((a, b) => a.localeCompare(b))
 }

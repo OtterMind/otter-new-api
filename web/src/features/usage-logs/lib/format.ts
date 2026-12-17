@@ -482,6 +482,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   // User management
   'user.create': 'Created user {{username}} (role {{role}})',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
+  'user.model_discounts_update':
+    'Updated model discounts for user {{username}} (ID: {{id}}, count: {{count}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',
   'user.account_delete': 'Account deletion',
   'user.manage': 'Performed {{action}} on user {{username}} (ID: {{id}})',

@@ -338,6 +338,14 @@ function buildTypeDetailSegments(
       }
     }
   }
+  if (
+    other.user_model_discount != null &&
+    Number.isFinite(other.user_model_discount)
+  ) {
+    segments.push({
+      text: `${t('Model Discount')} ${other.user_model_discount}x`,
+    })
+  }
 
   if (other.is_system_prompt_overwritten) {
     segments.push({

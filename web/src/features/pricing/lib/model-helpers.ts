@@ -51,7 +51,20 @@ export function getConfiguredGroupRatio(
 }
 
 /**
- * Resolve the group ratio used by model square summary prices.
+ * Read a model's per-user discount multiplier while preserving valid zero discounts.
+ */
+export function getUserModelDiscount(model: PricingModel): number {
+  const discount = model.user_model_discount
+  return typeof discount === 'number' &&
+    Number.isFinite(discount) &&
+    discount >= 0
+    ? discount
+    : 1
+}
+
+/**
+ * Resolve the effective ratio (group ratio * per-user model discount) used by
+ * model square summary prices.
  *
  * When no specific group is selected, the model square shows the best price
  * available to the viewer. When a group filter is active, it shows that
@@ -65,17 +78,20 @@ export function getDisplayGroupRatio(
     ? model.enable_groups
     : []
   const groupRatio = model.group_ratio || {}
+  const userModelDiscount = getUserModelDiscount(model)
 
   if (
     selectedGroup &&
     selectedGroup !== FILTER_ALL &&
     modelEnableGroups.includes(selectedGroup)
   ) {
-    return getConfiguredGroupRatio(groupRatio, selectedGroup)
+    return (
+      getConfiguredGroupRatio(groupRatio, selectedGroup) * userModelDiscount
+    )
   }
 
   if (modelEnableGroups.length === 0) {
-    return 1
+    return userModelDiscount
   }
 
   let minRatio = Number.POSITIVE_INFINITY
@@ -91,7 +107,8 @@ export function getDisplayGroupRatio(
     }
   }
 
-  return minRatio === Number.POSITIVE_INFINITY ? 1 : minRatio
+  const baseGroupRatio = minRatio === Number.POSITIVE_INFINITY ? 1 : minRatio
+  return baseGroupRatio * userModelDiscount
 }
 
 /**

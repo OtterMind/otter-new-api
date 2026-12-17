@@ -69,7 +69,7 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}, &model.UserModelDiscount{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -722,5 +722,96 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			require.NoError(t, db.First(&user, user.Id).Error)
 			assert.Equal(t, tc.want, user.GetSetting())
 		})
+	}
+}
+
+func TestAdminUserModelDiscountEndpoints(t *testing.T) {
+	db := setupManageUserTestDB(t)
+
+	commonUser := model.User{Username: "discount-target", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "discount-target-aff"}
+	otherAdmin := model.User{Username: "peer-admin", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "peer-admin-aff"}
+	require.NoError(t, db.Create(&commonUser).Error)
+	require.NoError(t, db.Create(&otherAdmin).Error)
+
+	// Admin updates discounts for common user.
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(commonUser.Id)}}
+	c.Set("id", 9001)
+	c.Set("username", "operator-admin")
+	c.Set("role", common.RoleAdminUser)
+	c.Request = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/user/%d/model_discounts", commonUser.Id),
+		strings.NewReader(`{"items":[{"model_name":"gpt-4o","discount":0.8,"effective_from":1700000000,"effective_to":1900000000,"remark":"vip"},{"model_name":"claude-*","discount":0.75}]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	UpdateUserModelDiscountsByAdmin(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), `"success":true`)
+	assert.Contains(t, recorder.Body.String(), `"model_name":"gpt-4o"`)
+
+	// GET returns saved rows.
+	getRec := httptest.NewRecorder()
+	gc, _ := gin.CreateTestContext(getRec)
+	gc.Params = gin.Params{{Key: "id", Value: strconv.Itoa(commonUser.Id)}}
+	gc.Set("id", 9001)
+	gc.Set("role", common.RoleAdminUser)
+	gc.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/user/%d/model_discounts", commonUser.Id), nil)
+	GetUserModelDiscountsByAdmin(gc)
+	require.Equal(t, http.StatusOK, getRec.Code)
+	assert.Contains(t, getRec.Body.String(), `"discount":0.8`)
+	assert.Contains(t, getRec.Body.String(), `"effective_from":1700000000`)
+	assert.Contains(t, getRec.Body.String(), `"effective_to":1900000000`)
+	assert.Contains(t, getRec.Body.String(), `"model_name":"claude-*"`)
+
+	// Audit log was recorded under the operator user id with target context.
+	var auditLog model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ? AND user_id = ?", "user.model_discounts_update", 9001).First(&auditLog).Error)
+	assert.Contains(t, auditLog.Content, "discount-target")
+
+	// Admin cannot update peer admin's discounts.
+	deniedRec := httptest.NewRecorder()
+	dc, _ := gin.CreateTestContext(deniedRec)
+	dc.Params = gin.Params{{Key: "id", Value: strconv.Itoa(otherAdmin.Id)}}
+	dc.Set("id", 9001)
+	dc.Set("role", common.RoleAdminUser)
+	dc.Request = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/user/%d/model_discounts", otherAdmin.Id),
+		strings.NewReader(`{"items":[{"model_name":"gpt-4o","discount":0.5}]}`))
+	dc.Request.Header.Set("Content-Type", "application/json")
+	UpdateUserModelDiscountsByAdmin(dc)
+	assert.Contains(t, deniedRec.Body.String(), `"success":false`)
+
+	for _, body := range []string{
+		`{}`, `{"items":[]} {}`, `{"items":null}`, `{"items":[{"model_name":"*"}]}`,
+		`{"items":[{"model_name":"*","discount":null}]}`,
+		`{"items":[{"model_name":"gpt-4o","discount":-0.2}]}`,
+		`{"items":[{"model_name":"gpt-4o","discount":0.8,"effective_from":2000,"effective_to":1000}]}`,
+	} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Params = c.Params
+		ctx.Set("role", common.RoleAdminUser)
+		ctx.Request = httptest.NewRequest(http.MethodPut, c.Request.URL.Path, strings.NewReader(body))
+		UpdateUserModelDiscountsByAdmin(ctx)
+		require.Contains(t, rec.Body.String(), `"success":false`, body)
+	}
+	rows, err := model.GetUserModelDiscounts(commonUser.Id)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+
+	for _, body := range []string{`{"items":[{"model_name":"VIP","discount":0},{"model_name":"vip","discount":0.8}]}`, `{"items":[]}`} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Params = c.Params
+		ctx.Set("id", 9001)
+		ctx.Set("role", common.RoleAdminUser)
+		ctx.Request = httptest.NewRequest(http.MethodPut, c.Request.URL.Path, strings.NewReader(body))
+		UpdateUserModelDiscountsByAdmin(ctx)
+		require.Contains(t, rec.Body.String(), `"success":true`)
+		actual, err := model.GetUserModelDiscountMap(commonUser.Id)
+		require.NoError(t, err)
+		if body == `{"items":[]}` {
+			assert.Empty(t, actual)
+		} else {
+			assert.Equal(t, map[string]float64{"VIP": 0, "vip": 0.8}, actual)
+		}
 	}
 }

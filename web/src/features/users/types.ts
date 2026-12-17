@@ -145,6 +145,26 @@ export interface ManageUserQuotaPayload {
   value: number
 }
 
+export interface UserModelDiscount {
+  id: number
+  user_id: number
+  model_name: string
+  discount: number
+  effective_from: number
+  effective_to: number
+  remark?: string
+  created_at?: number
+  updated_at?: number
+}
+
+export interface UserModelDiscountInput {
+  model_name: string
+  discount: number
+  effective_from: number
+  effective_to: number
+  remark?: string
+}
+
 // ============================================================================
 // Dialog Types
 // ============================================================================

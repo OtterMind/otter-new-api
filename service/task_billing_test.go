@@ -60,6 +60,7 @@ func TestMain(m *testing.M) {
 		&model.UserSubscription{},
 		&model.SystemTask{},
 		&model.SystemTaskLock{},
+		&model.UserModelDiscount{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -74,6 +75,7 @@ func TestMain(m *testing.M) {
 func truncate(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
+		model.DB.Exec("DELETE FROM user_model_discounts")
 		model.DB.Exec("DELETE FROM tasks")
 		model.DB.Exec("DELETE FROM users")
 		model.DB.Exec("DELETE FROM tokens")
@@ -1809,4 +1811,66 @@ func TestSettle_TokenRecalcFallsBackToCompletionTokens(t *testing.T) {
 			assert.Equal(t, testCase.wantQuota, task.Quota)
 		})
 	}
+}
+
+func TestTaskBillingPreservesFrozenUserModelDiscount(t *testing.T) {
+	truncate(t)
+	oldRatios, oldGroups := ratio_setting.ModelRatio2JSONString(), ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldGroups))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"discount-video-model":2}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":3}`))
+
+	const (
+		userID    = 8801
+		tokenID   = 8801
+		channelID = 8801
+	)
+	seedUser(t, userID, 100000)
+	seedToken(t, tokenID, userID, "sk-discount-task", 100000)
+	seedChannel(t, channelID)
+
+	discount := 0.5
+	task := makeTask(userID, channelID, 1000, tokenID, BillingSourceWallet, 0)
+	task.Properties.OriginModelName = "discount-video-model"
+	task.PrivateData.BillingContext = &model.TaskBillingContext{
+		OriginModelName:   "discount-video-model",
+		GroupRatio:        1.0,
+		UserModelDiscount: &discount,
+		ModelRatio:        2.0,
+	}
+
+	require.NoError(t, model.DB.Create(task).Error)
+	seedChargedAccounting(t, userID, channelID, tokenID, 1000, 1)
+	ok := RecalculateTaskQuotaByTokens(context.Background(), task, 400)
+	require.True(t, ok)
+	// 400 * modelRatio(2) * groupRatio(1) * userModelDiscount(0.5) = 400
+	assert.Equal(t, 400, task.Quota)
+	assert.Equal(t, 100600, getUserQuota(t, userID))
+	assert.Equal(t, 100600, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, 400, getTaskQuota(t, task.ID))
+
+	other := taskBillingOther(task)
+	parsed := other.Snapshot()
+	assert.Equal(t, 0.5, parsed["user_model_discount"])
+	assert.Equal(t, 1.0, parsed["group_ratio"])
+
+	// Tiered task completion also honors frozen snapshot UserModelDiscount.
+	snap := &billingexpr.BillingSnapshot{
+		BillingMode:       "tiered_expr",
+		ExprString:        `tier("base", u("seconds") * 0.4)`,
+		ExprHash:          billingexpr.ExprHashString(`tier("base", u("seconds") * 0.4)`),
+		GroupRatio:        2.0,
+		UserModelDiscount: &discount,
+		QuotaPerUnit:      500000,
+		ExprVersion:       1,
+		TaskUsageBilling:  true,
+		UsageFacts:        map[string]any{"seconds": 5.0},
+	}
+	res, _, err := EvaluateTaskCompletionUsage(snap, map[string]any{"seconds": 10.0})
+	require.NoError(t, err)
+	// 10 * 0.4 * 500000 * groupRatio(2.0) * discount(0.5) = 2000000
+	assert.Equal(t, 2000000, res.ActualQuotaAfterGroup)
 }

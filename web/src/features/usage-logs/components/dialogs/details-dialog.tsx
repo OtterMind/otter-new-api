@@ -251,6 +251,15 @@ function BillingBreakdown(props: {
       value: `${formatRatio(effectiveGR)}x`,
     })
   }
+  if (
+    other.user_model_discount != null &&
+    Number.isFinite(other.user_model_discount)
+  ) {
+    rows.push({
+      label: t('Model Discount'),
+      value: `${String(other.user_model_discount)}x`,
+    })
+  }
 
   if (
     !isTieredExpr &&

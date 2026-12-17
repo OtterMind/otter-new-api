@@ -300,4 +300,5 @@ var (
 	CredentialPoolReconcileManualMinutes  = 15
 	CredentialPoolReconcileFreezeMinutes  = 4320
 	CredentialPoolFingerprintKeyEnv       = "CREDENTIAL_POOL_FINGERPRINT_KEY"
+	CredentialPoolWebRotationsJSONEnv     = "CREDENTIAL_POOL_WEB_ROTATIONS_JSON"
 )

@@ -24,6 +24,7 @@ import {
   FileText,
   FlaskConical,
   Key,
+  KeyRound,
   LayoutDashboard,
   ListTodo,
   MessageSquare,
@@ -138,6 +139,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Channels'),
             url: '/channels',
             icon: Radio,
+          },
+          {
+            title: t('Credential pools'),
+            url: '/credential-pools',
+            icon: KeyRound,
+            requiredRole: ROLE.SUPER_ADMIN,
           },
           {
             title: t('Models'),

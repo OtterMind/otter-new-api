@@ -102,6 +102,9 @@ var auditRouteActions = map[string]string{
 
 	// 日志
 	"POST /api/system-task/log-cleanup": "log.cleanup_start",
+
+	// Credential pool management (root session only)
+	"POST /api/credential-pools/action": "credential_pool.manage",
 }
 
 // beginAdminAudit 在管理/root 写操作进入 handler 前包装 ResponseWriter，

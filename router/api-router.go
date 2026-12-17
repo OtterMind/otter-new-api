@@ -291,6 +291,12 @@ func SetApiRouter(router *gin.Engine) {
 			requestPluginRoute.POST("/dry_run", controller.DryRunRequestPlugins)
 		}
 		registerChannelRoutes(apiRouter)
+		credentialPoolRoute := apiRouter.Group("/credential-pools")
+		credentialPoolRoute.Use(middleware.DisableCache(), middleware.RootAuth())
+		{
+			credentialPoolRoute.GET("", controller.GetCredentialPools)
+			credentialPoolRoute.POST("/action", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("credential-pool"), controller.ManageCredentialPoolAction)
+		}
 		registerAuthzRoutes(apiRouter)
 		tokenRoute := apiRouter.Group("/token")
 		tokenRoute.Use(middleware.UserAuth())

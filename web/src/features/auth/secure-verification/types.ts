@@ -46,9 +46,27 @@ export type SecurityProofScope =
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
   | 'admin.user.binding.clear'
+  | 'credential_pool.manage'
 
 /** ManageUser actions that change a user's status or role and need step-up. */
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
+
+export type CredentialPoolManageAction =
+  | 'rotate'
+  | 'drain'
+  | 'resume'
+  | 'weight'
+  | 'verify'
+  | 'retire'
+
+export interface CredentialPoolManageContext {
+  action: CredentialPoolManageAction
+  pool_id: number
+  slot_id: number
+  version_id: number
+  expected_revision: number
+  weight: number
+}
 
 export type VerificationOperation =
   | { scope: 'channel.key.read'; context: { channel_id: number } }
@@ -89,6 +107,10 @@ export type VerificationOperation =
       context: { token_id: number } | { legacy: true }
     }
   | {
+      scope: 'credential_pool.manage'
+      context: CredentialPoolManageContext
+    }
+  | {
       scope: Exclude<
         SecurityProofScope,
         | 'channel.key.read'
@@ -97,6 +119,7 @@ export type VerificationOperation =
         | 'access_token.generate'
         | 'access_token.update'
         | 'access_token.revoke'
+        | 'credential_pool.manage'
         | `admin.user.${string}`
       >
       context?: Record<string, never>

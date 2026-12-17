@@ -713,41 +713,126 @@ func ApplyCredentialPoolManifest(manifest *CredentialPoolManifest, resolver Secr
 // reference, checks fingerprint integrity, marks it verified, and optionally
 // activates it on its slot in one transaction.
 func VerifyCredentialVersion(versionID int64, activate bool, resolver SecretResolver, operator string) (*model.CredentialVersion, error) {
+	saved, _, err := verifyCredentialVersionWithCAS(versionID, resolver, operator, verifyCredentialVersionOptions{
+		Activate: activate,
+	})
+	return saved, err
+}
+
+type verifyCredentialVersionOptions struct {
+	ExpectedPoolID       int64
+	ExpectedSlotID       int64
+	ExpectedRevision     *int64
+	RequireActiveOrDrain bool
+	Activate             bool
+	SkipCLIAudit         bool
+}
+
+var (
+	errCredentialVersionStateInvalid = errors.New("credential version state does not permit this operation")
+	errCredentialSlotStateInvalid    = errors.New("credential slot state does not permit this operation")
+	errCredentialPoolStateInvalid    = errors.New("credential pool state does not permit this operation")
+	errCredentialMembershipMismatch  = errors.New("credential pool/slot/version membership mismatch")
+	errCredentialSecretReused        = errors.New("credential secret ref or material is already deployed")
+)
+
+func redactCredentialSecretError(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrSecretRefInvalid):
+		return "secret_ref_invalid"
+	case errors.Is(err, ErrSecretRefUnpinned):
+		return "secret_ref_unpinned"
+	case errors.Is(err, ErrSecretMountDisabled):
+		return "secret_mount_disabled"
+	case errors.Is(err, ErrSecretEnvRefDisabled):
+		return "secret_env_disabled"
+	case errors.Is(err, ErrSecretEnvDisallowed):
+		return "secret_env_disallowed"
+	case errors.Is(err, ErrSecretPathEscapes):
+		return "secret_path_invalid"
+	case errors.Is(err, ErrSecretFilePermission):
+		return "secret_permission_denied"
+	case errors.Is(err, ErrSecretEmpty):
+		return "secret_empty"
+	case errors.Is(err, ErrSecretFingerprintKeyMissing):
+		return "fingerprint_key_missing"
+	case errors.Is(err, ErrSecretFingerprintMismatch), errors.Is(err, ErrSecretFingerprintMissing):
+		return "secret_fingerprint_mismatch"
+	default:
+		return "secret_unavailable"
+	}
+}
+
+func verifyCredentialVersionWithCAS(
+	versionID int64,
+	resolver SecretResolver,
+	operator string,
+	opts verifyCredentialVersionOptions,
+) (*model.CredentialVersion, int64, error) {
 	if versionID <= 0 {
-		return nil, errors.New("version_id must be positive")
+		return nil, 0, errors.New("version_id must be positive")
 	}
 	ver, err := model.GetCredentialVersionByID(versionID)
 	if err != nil || ver == nil {
-		return nil, fmt.Errorf("credential version %d not found", versionID)
+		return nil, 0, fmt.Errorf("credential version %d not found: %w", versionID, gorm.ErrRecordNotFound)
 	}
-	if ver.State == model.CredentialVersionStateRevoked || ver.State == model.CredentialVersionStateRetired {
-		return nil, fmt.Errorf("credential version %d cannot be verified in state %s", ver.ID, ver.State)
-	}
-	if _, err := secretFingerprintKey(); err != nil {
-		return nil, fmt.Errorf("%w: set %s", err, common.CredentialPoolFingerprintKeyEnv)
-	}
-	secret, err := resolver.Resolve(ver.SecretRef)
-	if err != nil {
-		recordCredentialPoolAudit("credential_pool.verify", operator, false, map[string]any{"version_id": versionID, "error": err.Error()})
-		return nil, err
-	}
-	fp := ComputeSecretFingerprint(secret)
-	if fp == "" {
-		return nil, fmt.Errorf("%w: set %s", ErrSecretFingerprintKeyMissing, common.CredentialPoolFingerprintKeyEnv)
-	}
-	if ver.SecretFingerprint != "" {
-		if err := verifySecretFingerprint(secret, ver.SecretFingerprint); err != nil {
-			return nil, fmt.Errorf("secret fingerprint mismatch for version %d (secret file/env content changed under a pinned ref): %w", ver.ID, err)
-		}
+	if opts.ExpectedSlotID > 0 && ver.SlotID != opts.ExpectedSlotID {
+		return nil, 0, fmt.Errorf("%w: version %d does not belong to slot %d", errCredentialMembershipMismatch, versionID, opts.ExpectedSlotID)
 	}
 
 	var initialSlot model.CredentialSlot
 	if err := model.DB.Select("id", "pool_id").Where("id = ?", ver.SlotID).First(&initialSlot).Error; err != nil {
-		return nil, fmt.Errorf("credential slot %d not found: %w", ver.SlotID, err)
+		return nil, 0, fmt.Errorf("credential slot %d not found: %w", ver.SlotID, err)
+	}
+	if opts.ExpectedPoolID > 0 && initialSlot.PoolID != opts.ExpectedPoolID {
+		return nil, 0, fmt.Errorf("%w: slot %d does not belong to pool %d", errCredentialMembershipMismatch, initialSlot.ID, opts.ExpectedPoolID)
+	}
+	if opts.ExpectedRevision != nil {
+		var initialPool model.CredentialPool
+		if err := model.DB.Select("id", "pool_key", "revision").Where("id = ?", initialSlot.PoolID).First(&initialPool).Error; err != nil {
+			return nil, 0, fmt.Errorf("credential pool %d not found: %w", initialSlot.PoolID, err)
+		}
+		if initialPool.Revision != *opts.ExpectedRevision {
+			return nil, 0, fmt.Errorf("%w: pool %s revision %d != expected %d",
+				model.ErrCredentialPoolRevisionConflict, initialPool.PoolKey, initialPool.Revision, *opts.ExpectedRevision)
+		}
+	}
+
+	if ver.State == model.CredentialVersionStateRevoked || ver.State == model.CredentialVersionStateRetired ||
+		ver.RevokedAt > 0 || ver.RetiredAt > 0 {
+		return nil, 0, fmt.Errorf("%w: credential version %d cannot be verified in state %s", errCredentialVersionStateInvalid, ver.ID, ver.State)
+	}
+	if opts.RequireActiveOrDrain && ver.State != model.CredentialVersionStateActive && ver.State != model.CredentialVersionStateDraining {
+		return nil, 0, fmt.Errorf("%w: credential version %d cannot be verified in state %s", errCredentialVersionStateInvalid, ver.ID, ver.State)
+	}
+	if _, err := secretFingerprintKey(); err != nil {
+		return nil, 0, fmt.Errorf("%w: set %s", err, common.CredentialPoolFingerprintKeyEnv)
+	}
+	secret, err := resolver.Resolve(ver.SecretRef)
+	if err != nil {
+		if !opts.SkipCLIAudit {
+			recordCredentialPoolAudit("credential_pool.verify", operator, false, map[string]any{
+				"version_id": versionID,
+				"reason":     redactCredentialSecretError(err),
+			})
+		}
+		return nil, 0, err
+	}
+	fp := ComputeSecretFingerprint(secret)
+	if fp == "" {
+		return nil, 0, fmt.Errorf("%w: set %s", ErrSecretFingerprintKeyMissing, common.CredentialPoolFingerprintKeyEnv)
+	}
+	if ver.SecretFingerprint != "" {
+		if err := verifySecretFingerprint(secret, ver.SecretFingerprint); err != nil {
+			return nil, 0, fmt.Errorf("secret fingerprint mismatch for version %d (secret file/env content changed under a pinned ref): %w", ver.ID, err)
+		}
 	}
 
 	now := common.GetTimestamp()
 	var saved model.CredentialVersion
+	var newRevision int64
 	err = model.DB.Transaction(func(tx *gorm.DB) error {
 		// Lock the owning pool first, then re-read slot and version under the
 		// lock so a concurrent revoke/retire cannot be resurrected.
@@ -757,6 +842,10 @@ func VerifyCredentialVersion(versionID int64, activate bool, resolver SecretReso
 		}
 		if pool == nil {
 			return fmt.Errorf("credential pool %d not found: %w", initialSlot.PoolID, gorm.ErrRecordNotFound)
+		}
+		if opts.ExpectedRevision != nil && pool.Revision != *opts.ExpectedRevision {
+			return fmt.Errorf("%w: pool %s revision %d != expected %d",
+				model.ErrCredentialPoolRevisionConflict, pool.PoolKey, pool.Revision, *opts.ExpectedRevision)
 		}
 		var dbVer model.CredentialVersion
 		if err := tx.Where("id = ?", versionID).First(&dbVer).Error; err != nil {
@@ -769,12 +858,18 @@ func VerifyCredentialVersion(versionID int64, activate bool, resolver SecretReso
 		if slot.PoolID != pool.ID {
 			return fmt.Errorf("%w: slot %d belongs to pool %d, not %d", model.ErrCredentialSlotPoolMismatch, slot.ID, slot.PoolID, pool.ID)
 		}
+		if opts.ExpectedSlotID > 0 && (slot.ID != opts.ExpectedSlotID || dbVer.SlotID != opts.ExpectedSlotID) {
+			return fmt.Errorf("%w: version %d does not belong to slot %d", errCredentialMembershipMismatch, dbVer.ID, opts.ExpectedSlotID)
+		}
 		if dbVer.State == model.CredentialVersionStateRevoked || dbVer.State == model.CredentialVersionStateRetired ||
 			dbVer.RevokedAt > 0 || dbVer.RetiredAt > 0 {
-			return fmt.Errorf("credential version %d cannot be verified in state %s", dbVer.ID, dbVer.State)
+			return fmt.Errorf("%w: credential version %d cannot be verified in state %s", errCredentialVersionStateInvalid, dbVer.ID, dbVer.State)
+		}
+		if opts.RequireActiveOrDrain && dbVer.State != model.CredentialVersionStateActive && dbVer.State != model.CredentialVersionStateDraining {
+			return fmt.Errorf("%w: credential version %d cannot be verified in state %s", errCredentialVersionStateInvalid, dbVer.ID, dbVer.State)
 		}
 		if dbVer.SecretRef != ver.SecretRef {
-			return fmt.Errorf("credential version %d secret_ref changed concurrently", dbVer.ID)
+			return fmt.Errorf("%w: credential version %d secret_ref changed concurrently", model.ErrCredentialPoolRevisionConflict, dbVer.ID)
 		}
 		if dbVer.SecretFingerprint != "" {
 			if err := verifySecretFingerprint(secret, dbVer.SecretFingerprint); err != nil {
@@ -782,12 +877,12 @@ func VerifyCredentialVersion(versionID int64, activate bool, resolver SecretReso
 			}
 		}
 		if len(pool.AllowedOriginList()) == 0 {
-			return fmt.Errorf("pool %s has no allowed_origins configured", pool.PoolKey)
+			return fmt.Errorf("%w: pool %s has no allowed_origins configured", errCredentialPoolStateInvalid, pool.PoolKey)
 		}
 
 		dbVer.SecretFingerprint = fp
 		dbVer.VerifiedAt = now
-		if activate {
+		if opts.Activate {
 			if slot.ActiveVersionID > 0 && slot.ActiveVersionID != dbVer.ID {
 				if err := tx.Model(&model.CredentialVersion{}).
 					Where("id = ? AND state = ?", slot.ActiveVersionID, model.CredentialVersionStateActive).
@@ -802,29 +897,36 @@ func VerifyCredentialVersion(versionID int64, activate bool, resolver SecretReso
 			if err := tx.Save(&slot).Error; err != nil {
 				return err
 			}
-		} else if dbVer.State == model.CredentialVersionStatePendingVerify {
+		} else if !opts.RequireActiveOrDrain && dbVer.State == model.CredentialVersionStatePendingVerify {
 			dbVer.State = model.CredentialVersionStateVerified
 		}
 		if err := tx.Save(&dbVer).Error; err != nil {
 			return err
 		}
-		if _, err := model.BumpCredentialPoolRevisionTx(tx, pool.ID, pool.Revision, now); err != nil {
+		expectedRev := pool.Revision
+		if opts.ExpectedRevision != nil {
+			expectedRev = *opts.ExpectedRevision
+		}
+		newRevision, err = model.BumpCredentialPoolRevisionTx(tx, pool.ID, expectedRev, now)
+		if err != nil {
 			return err
 		}
 		saved = dbVer
 		return model.BumpSyncTopicTx(tx, model.SyncTopicCredentialPools)
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	_ = ReloadCredentialPoolSnapshot(context.Background())
-	recordCredentialPoolAudit("credential_pool.verify", operator, true, map[string]any{
-		"version_id": saved.ID,
-		"slot_id":    saved.SlotID,
-		"state":      saved.State,
-		"activated":  activate,
-	})
-	return &saved, nil
+	if !opts.SkipCLIAudit {
+		recordCredentialPoolAudit("credential_pool.verify", operator, true, map[string]any{
+			"version_id": saved.ID,
+			"slot_id":    saved.SlotID,
+			"state":      saved.State,
+			"activated":  opts.Activate,
+		})
+	}
+	return &saved, newRevision, nil
 }
 
 // RotateCredentialSlotResult describes the atomic rotation outcome.
@@ -836,6 +938,19 @@ type RotateCredentialSlotResult struct {
 	PreviousState    string `json:"previous_state"`
 	NewVersionID     int64  `json:"new_version_id"`
 	NewVersionNumber int    `json:"new_version_number"`
+}
+
+type rotateCredentialSlotOptions struct {
+	PoolID                   int64
+	SlotID                   int64
+	ExpectedActiveVersionID  int64
+	PoolKey                  string
+	SlotKey                  string
+	ExpectedRevision         *int64
+	EmergencyRevokeOld       bool
+	RequireActivePoolAndSlot bool
+	StagedFingerprint        string
+	SkipCLIAudit             bool
 }
 
 // RotateCredentialSlot verifies a new pinned secret reference, creates an
@@ -850,10 +965,25 @@ func RotateCredentialSlot(
 	resolver SecretResolver,
 	operator string,
 ) (*RotateCredentialSlotResult, error) {
+	return rotateCredentialSlotWithCAS(newSecretRef, resolver, operator, rotateCredentialSlotOptions{
+		PoolKey:            poolKey,
+		SlotKey:            slotKey,
+		ExpectedRevision:   expectedRevision,
+		EmergencyRevokeOld: emergencyRevokeOld,
+	})
+}
+
+func rotateCredentialSlotWithCAS(
+	newSecretRef string,
+	resolver SecretResolver,
+	operator string,
+	opts rotateCredentialSlotOptions,
+) (*RotateCredentialSlotResult, error) {
+	trimmedRef := strings.TrimSpace(newSecretRef)
 	if _, err := secretFingerprintKey(); err != nil {
 		return nil, fmt.Errorf("%w: set %s", err, common.CredentialPoolFingerprintKeyEnv)
 	}
-	secret, err := resolver.Resolve(newSecretRef)
+	secret, err := resolver.Resolve(trimmedRef)
 	if err != nil {
 		return nil, fmt.Errorf("new secret_ref failed pre-rotation verification: %w", err)
 	}
@@ -867,20 +997,81 @@ func RotateCredentialSlot(
 	err = model.DB.Transaction(func(tx *gorm.DB) error {
 		// Lock the pool first so concurrent rotations on different slots cannot
 		// read the same revision and lose updates.
-		pool, err := model.LockCredentialPoolByKeyTx(tx, poolKey)
-		if err != nil {
-			return fmt.Errorf("pool %q lookup failed: %w", poolKey, err)
+		var pool *model.CredentialPool
+		if opts.PoolID > 0 {
+			pool, err = model.LockCredentialPoolByIDTx(tx, opts.PoolID)
+			if err != nil {
+				return err
+			}
+			if pool == nil {
+				return fmt.Errorf("pool %d not found: %w", opts.PoolID, gorm.ErrRecordNotFound)
+			}
+		} else {
+			pool, err = model.LockCredentialPoolByKeyTx(tx, opts.PoolKey)
+			if err != nil {
+				return fmt.Errorf("pool %q lookup failed: %w", opts.PoolKey, err)
+			}
+			if pool == nil {
+				return fmt.Errorf("pool %q not found: %w", opts.PoolKey, gorm.ErrRecordNotFound)
+			}
 		}
-		if pool == nil {
-			return fmt.Errorf("pool %q not found: %w", poolKey, gorm.ErrRecordNotFound)
-		}
-		if expectedRevision != nil && pool.Revision != *expectedRevision {
+		if opts.ExpectedRevision != nil && pool.Revision != *opts.ExpectedRevision {
 			return fmt.Errorf("%w: pool %s revision %d != expected %d",
-				model.ErrCredentialPoolRevisionConflict, pool.PoolKey, pool.Revision, *expectedRevision)
+				model.ErrCredentialPoolRevisionConflict, pool.PoolKey, pool.Revision, *opts.ExpectedRevision)
 		}
+		if opts.RequireActivePoolAndSlot && pool.Status != model.CredentialPoolStatusActive {
+			return fmt.Errorf("%w: pool %s is %s", errCredentialPoolStateInvalid, pool.PoolKey, pool.Status)
+		}
+
 		var slot model.CredentialSlot
-		if err := tx.Where("pool_id = ? AND slot_key = ?", pool.ID, strings.TrimSpace(slotKey)).First(&slot).Error; err != nil {
-			return fmt.Errorf("slot %q not found in pool %q: %w", slotKey, poolKey, err)
+		if opts.SlotID > 0 {
+			if err := tx.Where("id = ?", opts.SlotID).First(&slot).Error; err != nil {
+				return err
+			}
+			if slot.PoolID != pool.ID {
+				return fmt.Errorf("%w: slot %d does not belong to pool %d", errCredentialMembershipMismatch, slot.ID, pool.ID)
+			}
+		} else {
+			if err := tx.Where("pool_id = ? AND slot_key = ?", pool.ID, strings.TrimSpace(opts.SlotKey)).First(&slot).Error; err != nil {
+				return fmt.Errorf("slot %q not found in pool %q: %w", opts.SlotKey, opts.PoolKey, err)
+			}
+		}
+
+		if opts.RequireActivePoolAndSlot {
+			if slot.State != model.CredentialSlotStateActive {
+				return fmt.Errorf("%w: slot %s is %s", errCredentialSlotStateInvalid, slot.SlotKey, slot.State)
+			}
+			if slot.ActiveVersionID <= 0 {
+				return fmt.Errorf("%w: slot %s has no active version", errCredentialSlotStateInvalid, slot.SlotKey)
+			}
+		}
+		if opts.ExpectedActiveVersionID > 0 {
+			var targeted model.CredentialVersion
+			if err := tx.Where("id = ?", opts.ExpectedActiveVersionID).First(&targeted).Error; err != nil {
+				return err
+			}
+			if targeted.SlotID != slot.ID || slot.ActiveVersionID != targeted.ID {
+				return fmt.Errorf("%w: version %d is not the active version of slot %d", errCredentialMembershipMismatch, opts.ExpectedActiveVersionID, slot.ID)
+			}
+			if opts.RequireActivePoolAndSlot && (targeted.State != model.CredentialVersionStateActive || targeted.RevokedAt > 0 || targeted.RetiredAt > 0) {
+				return fmt.Errorf("%w: active version %d is %s", errCredentialVersionStateInvalid, targeted.ID, targeted.State)
+			}
+		}
+
+		if opts.StagedFingerprint != "" {
+			// Do not promote material replaced between staging and rotation.
+			if opts.StagedFingerprint != fp {
+				return ErrSecretFingerprintMismatch
+			}
+			var reusedCount int64
+			if err := tx.Model(&model.CredentialVersion{}).
+				Where("secret_ref = ? OR secret_fingerprint = ?", trimmedRef, fp).
+				Count(&reusedCount).Error; err != nil {
+				return err
+			}
+			if reusedCount > 0 {
+				return fmt.Errorf("%w: staged secret ref or material is already deployed", errCredentialSecretReused)
+			}
 		}
 
 		var maxVer int
@@ -894,7 +1085,7 @@ func RotateCredentialSlot(
 		newVer := model.CredentialVersion{
 			SlotID:            slot.ID,
 			Version:           maxVer + 1,
-			SecretRef:         strings.TrimSpace(newSecretRef),
+			SecretRef:         trimmedRef,
 			SecretFingerprint: fp,
 			State:             model.CredentialVersionStateActive,
 			VerifiedAt:        now,
@@ -906,16 +1097,16 @@ func RotateCredentialSlot(
 
 		prevVersionID := slot.ActiveVersionID
 		prevNewState := model.CredentialVersionStateDraining
-		if emergencyRevokeOld {
+		if opts.EmergencyRevokeOld {
 			prevNewState = model.CredentialVersionStateRevoked
 		}
 		if prevVersionID > 0 {
 			updates := map[string]any{"state": prevNewState}
-			if emergencyRevokeOld {
+			if opts.EmergencyRevokeOld {
 				updates["revoked_at"] = now
 			}
 			prevQuery := tx.Model(&model.CredentialVersion{}).Where("id = ?", prevVersionID)
-			if !emergencyRevokeOld {
+			if !opts.EmergencyRevokeOld {
 				prevQuery = prevQuery.Where("state NOT IN ?", []string{
 					model.CredentialVersionStateRevoked,
 					model.CredentialVersionStateRetired,
@@ -933,7 +1124,11 @@ func RotateCredentialSlot(
 			return err
 		}
 
-		newRevision, err := model.BumpCredentialPoolRevisionTx(tx, pool.ID, pool.Revision, now)
+		expectedRev := pool.Revision
+		if opts.ExpectedRevision != nil {
+			expectedRev = *opts.ExpectedRevision
+		}
+		newRevision, err := model.BumpCredentialPoolRevisionTx(tx, pool.ID, expectedRev, now)
 		if err != nil {
 			return err
 		}
@@ -955,19 +1150,21 @@ func RotateCredentialSlot(
 	if err != nil {
 		return nil, err
 	}
-	if emergencyRevokeOld && out.PreviousVersion > 0 {
+	if opts.EmergencyRevokeOld && out.PreviousVersion > 0 {
 		_, _ = model.UpsertCredentialHealth(out.PreviousVersion, model.CredentialHealthScopeVersion, "", model.CredentialHealthStateRevoked, model.CredentialHealthReasonEmergencyRevoke, 0, true)
 	}
 	_ = ReloadCredentialPoolSnapshot(context.Background())
-	recordCredentialPoolAudit("credential_pool.rotate", operator, true, map[string]any{
-		"pool_key":             out.PoolKey,
-		"slot_key":             out.SlotKey,
-		"previous_version_id":  out.PreviousVersion,
-		"previous_state":       out.PreviousState,
-		"new_version_id":       out.NewVersionID,
-		"new_revision":         out.NewRevision,
-		"emergency_revoke_old": emergencyRevokeOld,
-	})
+	if !opts.SkipCLIAudit {
+		recordCredentialPoolAudit("credential_pool.rotate", operator, true, map[string]any{
+			"pool_key":             out.PoolKey,
+			"slot_key":             out.SlotKey,
+			"previous_version_id":  out.PreviousVersion,
+			"previous_state":       out.PreviousState,
+			"new_version_id":       out.NewVersionID,
+			"new_revision":         out.NewRevision,
+			"emergency_revoke_old": opts.EmergencyRevokeOld,
+		})
+	}
 	return out, nil
 }
 
@@ -981,29 +1178,62 @@ func RetireOrRevokeCredentialVersion(
 	retentionWindowSeconds int64,
 	operator string,
 ) (*model.CredentialVersionBlockers, error) {
+	blockers, _, err := retireOrRevokeCredentialVersionWithCAS(versionID, operator, retireOrRevokeCredentialVersionOptions{
+		Emergency:              emergency,
+		Force:                  force,
+		RetentionWindowSeconds: retentionWindowSeconds,
+	})
+	return blockers, err
+}
+
+type retireOrRevokeCredentialVersionOptions struct {
+	ExpectedPoolID         int64
+	ExpectedSlotID         int64
+	ExpectedRevision       *int64
+	RequireDrainingState   bool
+	Emergency              bool
+	Force                  bool
+	RetentionWindowSeconds int64
+	SkipCLIAudit           bool
+}
+
+func retireOrRevokeCredentialVersionWithCAS(
+	versionID int64,
+	operator string,
+	opts retireOrRevokeCredentialVersionOptions,
+) (*model.CredentialVersionBlockers, int64, error) {
 	if versionID <= 0 {
-		return nil, errors.New("version_id must be positive")
+		return nil, 0, errors.New("version_id must be positive")
 	}
-	var initialVer model.CredentialVersion
-	if err := model.DB.Select("id", "slot_id").Where("id = ?", versionID).First(&initialVer).Error; err != nil {
-		return nil, err
-	}
-	var initialSlot model.CredentialSlot
-	if err := model.DB.Select("id", "pool_id").Where("id = ?", initialVer.SlotID).First(&initialSlot).Error; err != nil {
-		return nil, err
+	targetPoolID := opts.ExpectedPoolID
+	if targetPoolID <= 0 {
+		var initialVer model.CredentialVersion
+		if err := model.DB.Select("id", "slot_id").Where("id = ?", versionID).First(&initialVer).Error; err != nil {
+			return nil, 0, err
+		}
+		var initialSlot model.CredentialSlot
+		if err := model.DB.Select("id", "pool_id").Where("id = ?", initialVer.SlotID).First(&initialSlot).Error; err != nil {
+			return nil, 0, err
+		}
+		targetPoolID = initialSlot.PoolID
 	}
 
 	now := common.GetTimestamp()
 	var blockers *model.CredentialVersionBlockers
+	var newRevision int64
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		// Lock the owning pool first, then re-read version, slot, and blockers
 		// under the lock so concurrent rotations/verifies stay serialized.
-		pool, err := model.LockCredentialPoolByIDTx(tx, initialSlot.PoolID)
+		pool, err := model.LockCredentialPoolByIDTx(tx, targetPoolID)
 		if err != nil {
 			return err
 		}
 		if pool == nil {
-			return fmt.Errorf("credential pool %d not found: %w", initialSlot.PoolID, gorm.ErrRecordNotFound)
+			return fmt.Errorf("credential pool %d not found: %w", targetPoolID, gorm.ErrRecordNotFound)
+		}
+		if opts.ExpectedRevision != nil && pool.Revision != *opts.ExpectedRevision {
+			return fmt.Errorf("%w: pool %s revision %d != expected %d",
+				model.ErrCredentialPoolRevisionConflict, pool.PoolKey, pool.Revision, *opts.ExpectedRevision)
 		}
 		var ver model.CredentialVersion
 		if err := tx.Where("id = ?", versionID).First(&ver).Error; err != nil {
@@ -1016,28 +1246,34 @@ func RetireOrRevokeCredentialVersion(
 		if slot.PoolID != pool.ID {
 			return fmt.Errorf("%w: slot %d belongs to pool %d, not %d", model.ErrCredentialSlotPoolMismatch, slot.ID, slot.PoolID, pool.ID)
 		}
+		if opts.ExpectedSlotID > 0 && (slot.ID != opts.ExpectedSlotID || ver.SlotID != opts.ExpectedSlotID) {
+			return fmt.Errorf("%w: version %d does not belong to slot %d", errCredentialMembershipMismatch, ver.ID, opts.ExpectedSlotID)
+		}
 
-		blockers, err = model.ListCredentialVersionBlockersTx(tx, versionID, retentionWindowSeconds)
+		blockers, err = model.ListCredentialVersionBlockersTx(tx, versionID, opts.RetentionWindowSeconds)
 		if err != nil {
 			return err
 		}
 
-		if !emergency {
+		if !opts.Emergency {
 			if ver.State == model.CredentialVersionStateRevoked || ver.RevokedAt > 0 {
-				return fmt.Errorf("credential version %d is already revoked and cannot be retired", ver.ID)
+				return fmt.Errorf("%w: credential version %d is already revoked and cannot be retired", errCredentialVersionStateInvalid, ver.ID)
 			}
 			if slot.ActiveVersionID == ver.ID || ver.State == model.CredentialVersionStateActive {
 				return fmt.Errorf("%w: credential version %d is still the active version on slot %s (rotate before retiring or use emergency revoke)",
 					model.ErrCredentialVersionHasBlockers, ver.ID, slot.SlotKey)
 			}
-			if !force && (blockers.HasHardBlockers() || blockers.RecentSuccessTasks > 0 || blockers.BoundActiveChannels > 0) {
+			if opts.RequireDrainingState && (ver.State != model.CredentialVersionStateDraining || ver.RetiredAt > 0) {
+				return fmt.Errorf("%w: credential version %d must be draining to retire (state=%s)", errCredentialVersionStateInvalid, ver.ID, ver.State)
+			}
+			if !opts.Force && (blockers.HasHardBlockers() || blockers.RecentSuccessTasks > 0 || blockers.BoundActiveChannels > 0) {
 				return fmt.Errorf("%w: active_tasks=%d pending_reconciliations=%d pending_billing=%d recent_success_tasks=%d bound_active_channels=%d",
 					model.ErrCredentialVersionHasBlockers,
 					blockers.ActiveTasks, blockers.PendingReconciliations, blockers.PendingBillingEvents, blockers.RecentSuccessTasks, blockers.BoundActiveChannels)
 			}
 		}
 
-		if emergency {
+		if opts.Emergency {
 			ver.State = model.CredentialVersionStateRevoked
 			ver.RevokedAt = now
 		} else {
@@ -1047,7 +1283,7 @@ func RetireOrRevokeCredentialVersion(
 		if err := tx.Save(&ver).Error; err != nil {
 			return err
 		}
-		if emergency && slot.ActiveVersionID == ver.ID {
+		if opts.Emergency && slot.ActiveVersionID == ver.ID {
 			slot.ActiveVersionID = 0
 			slot.State = model.CredentialSlotStateDisabled
 			slot.UpdatedAt = now
@@ -1055,32 +1291,39 @@ func RetireOrRevokeCredentialVersion(
 				return err
 			}
 		}
-		if _, err := model.BumpCredentialPoolRevisionTx(tx, pool.ID, pool.Revision, now); err != nil {
+		expectedRev := pool.Revision
+		if opts.ExpectedRevision != nil {
+			expectedRev = *opts.ExpectedRevision
+		}
+		newRevision, err = model.BumpCredentialPoolRevisionTx(tx, pool.ID, expectedRev, now)
+		if err != nil {
 			return err
 		}
 		return model.BumpSyncTopicTx(tx, model.SyncTopicCredentialPools)
 	})
 	if err != nil {
-		return blockers, err
+		return blockers, 0, err
 	}
-	if emergency {
+	if opts.Emergency {
 		_, _ = model.UpsertCredentialHealth(versionID, model.CredentialHealthScopeVersion, "", model.CredentialHealthStateRevoked, model.CredentialHealthReasonEmergencyRevoke, 0, true)
 	}
 	_ = ReloadCredentialPoolSnapshot(context.Background())
-	action := "credential_pool.retire"
-	if emergency {
-		action = "credential_pool.emergency_revoke"
+	if !opts.SkipCLIAudit {
+		action := "credential_pool.retire"
+		if opts.Emergency {
+			action = "credential_pool.emergency_revoke"
+		}
+		recordCredentialPoolAudit(action, operator, true, map[string]any{
+			"version_id":              versionID,
+			"emergency":               opts.Emergency,
+			"force":                   opts.Force,
+			"active_tasks":            blockers.ActiveTasks,
+			"pending_reconciliations": blockers.PendingReconciliations,
+			"pending_billing_events":  blockers.PendingBillingEvents,
+			"recent_success_tasks":    blockers.RecentSuccessTasks,
+		})
 	}
-	recordCredentialPoolAudit(action, operator, true, map[string]any{
-		"version_id":              versionID,
-		"emergency":               emergency,
-		"force":                   force,
-		"active_tasks":            blockers.ActiveTasks,
-		"pending_reconciliations": blockers.PendingReconciliations,
-		"pending_billing_events":  blockers.PendingBillingEvents,
-		"recent_success_tasks":    blockers.RecentSuccessTasks,
-	})
-	return blockers, nil
+	return blockers, newRevision, nil
 }
 
 // GetCredentialPoolStatusReport builds a safe operator status snapshot with

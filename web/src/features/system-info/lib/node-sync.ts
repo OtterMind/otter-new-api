@@ -26,6 +26,7 @@ export const NODE_SYNC_QUERY_KEY = ['node-sync']
 const SYNC_TOPIC_LABELS: Record<string, string> = {
   options: 'Settings',
   channels: 'Channels',
+  credential_pools: 'Credential pools',
   authz: 'Permissions',
   plugins: 'Plugins',
   oauth_providers: 'Login providers',

@@ -10,3 +10,8 @@ docs
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md
+.env
+.env.*
+**/.env
+**/.env.*
+**/sales-enquiry-key

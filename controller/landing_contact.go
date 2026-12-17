@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -79,12 +81,35 @@ func (f landingContact) enquiry() (map[string]string, bool) {
 	}, true
 }
 
+const nubaseContactOrigin = "https://llm.nubase.cn"
+
+// An explicitly mounted secret takes precedence. Never silently fall back to
+// a stale environment key when a configured secret file cannot be read.
+func salesEnquiryKey() string {
+	keyFile := strings.TrimSpace(os.Getenv("SALES_ENQUIRY_API_KEY_FILE"))
+	if keyFile == "" {
+		if key := strings.TrimSpace(os.Getenv("SALES_ENQUIRY_API_KEY")); key != "" {
+			return key
+		}
+		dir := os.Getenv("CREDENTIALS_DIRECTORY")
+		if dir == "" {
+			return ""
+		}
+		keyFile = filepath.Join(dir, "sales-enquiry-key")
+	}
+	data, err := os.ReadFile(keyFile)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
 func SubmitLandingContact(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	reply := func(status int) { c.JSON(status, gin.H{"accepted": status == http.StatusCreated}) }
-	origin := strings.TrimRight(os.Getenv("CONTACT_ORIGIN"), "/")
+	origin := strings.TrimRight(strings.TrimSpace(os.Getenv("CONTACT_ORIGIN")), "/")
 	if origin == "" {
-		origin = "https://llm.nubase.cn"
+		origin = nubaseContactOrigin
 	}
 	if c.GetHeader("Origin") != origin {
 		reply(http.StatusForbidden)
@@ -104,9 +129,15 @@ func SubmitLandingContact(c *gin.Context) {
 		reply(http.StatusBadRequest)
 		return
 	}
-	key := strings.TrimSpace(os.Getenv("SALES_ENQUIRY_API_KEY"))
-	endpoint, err := url.Parse(os.Getenv("SALES_ENQUIRY_API_ORIGIN"))
-	if key == "" || err != nil || endpoint.Hostname() == "" || endpoint.User != nil ||
+	// Only the official NuBase form defaults to production. Preview sites
+	// must explicitly select their upstream to keep test enquiries isolated.
+	upstream := strings.TrimSpace(os.Getenv("SALES_ENQUIRY_API_ORIGIN"))
+	if upstream == "" && origin == nubaseContactOrigin {
+		upstream = "https://ottermind.ai"
+	}
+	endpoint, err := url.Parse(upstream)
+	key := salesEnquiryKey()
+	if key == "" || strings.ContainsAny(key, "\r\n") || err != nil || endpoint.Hostname() == "" || endpoint.User != nil ||
 		(endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && endpoint.Hostname() == "127.0.0.1")) {
 		reply(http.StatusServiceUnavailable)
 		return
@@ -124,6 +155,11 @@ func SubmitLandingContact(c *gin.Context) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "EnquiryKey "+key)
+	// The sales service rate-limits by visitor. Use Gin's trusted-proxy
+	// resolution rather than relaying an IP supplied directly by the client.
+	if ip, err := netip.ParseAddr(c.ClientIP()); err == nil {
+		req.Header.Set("X-Enquiry-Client-IP", ip.String())
+	}
 	response, err := enquiryClient.Do(req)
 	if err != nil {
 		reply(http.StatusBadGateway)

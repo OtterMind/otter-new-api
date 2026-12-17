@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN" data-doc-route="/docs/zh-CN/api/ai-model/images/openai/post-v1-images-edits/">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="POST /v1/images/edits/">
+  <title>编辑图像 | Nubase 文档</title>
+  <script src="/landing/header.js" defer></script>
+  <link rel="stylesheet" href="/landing/styles.css">
+  <link rel="icon" href="/landing/assets/nubase-favicon.png">
+  <link rel="stylesheet" href="/docs/docs.css">
+  <script src="/landing/particles.js" defer></script><script src="/docs/docs.js" defer></script>
+</head>
+<body class="documentation">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-arrow" viewbox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"></path></symbol>
+    <symbol id="i-out" viewbox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"></path></symbol>
+    <symbol id="i-book" viewbox="0 0 24 24"><path d="M12 7c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V6c-3-1-6-1-9 1Zm0 0v13"></path></symbol>
+    <symbol id="i-sun" viewbox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></symbol>
+    <symbol id="i-moon" viewbox="0 0 24 24"><path d="M20 15a8 8 0 0 1-11-11 9 9 0 1 0 11 11Z"></path></symbol>
+    <symbol id="i-bell" viewbox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"></path></symbol>
+    <symbol id="i-menu" viewbox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></symbol>
+    <symbol id="i-code" viewbox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"></path></symbol>
+    <symbol id="i-search" viewbox="0 0 24 24"><circle cx="11" cy="11" r="6"></circle><path d="m16 16 4 4"></path></symbol>
+    <symbol id="i-grid" viewbox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></symbol>
+    <symbol id="i-layers" viewbox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></symbol>
+    <symbol id="i-chart" viewbox="0 0 24 24"><path d="M4 4v16h16M8 15v-3m5 3V9m5 6V6"></path></symbol>
+    <symbol id="i-key" viewbox="0 0 24 24"><circle cx="8" cy="9" r="4"></circle><path d="m11 12 8 8m-3-3 3-3m-1 5 3-3"></path></symbol>
+    <symbol id="i-agent" viewbox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"></rect><path d="M12 7V3m-5 9v2m10-2v2m-8 3h6M2 12v4m20-4v4"></path></symbol>
+    <symbol id="i-spark" viewbox="0 0 24 24"><path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4L12 2Z"></path></symbol>
+    <symbol id="i-copy" viewbox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 4H6a2 2 0 0 0-2 2v10"></path></symbol>
+    <symbol id="i-check" viewbox="0 0 24 24"><path d="m5 12 4 4L19 6"></path></symbol>
+    <symbol id="i-chevron" viewbox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
+  </svg>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/"><img src="/landing/assets/nubase-mark.webp" alt="" width="28" height="28"><span>Nubase</span></a>
+      <div class="header-controls">
+        <nav class="desktop-nav" aria-label="主导航">
+          <a href="/">主页</a>
+          <a href="/dashboard">控制台</a>
+          <a href="/pricing">模型广场</a>
+          <a href="/docs/zh-CN/" aria-current="page">文档</a>
+          <a href="/about">关于</a>
+        </nav>
+        <div class="header-tools">
+          <details class="header-menu">
+            <summary aria-label="切换主题"><svg class="icon theme-icon"><use href="#i-sun"></use></svg></summary>
+            <div class="popover">
+              <button type="button" data-theme-choice="light">浅色</button>
+              <button type="button" data-theme-choice="dark">深色</button>
+              <button type="button" data-theme-choice="system">跟随系统</button>
+            </div>
+          </details>
+          <details class="header-menu desktop-tool">
+            <summary aria-label="公告"><svg class="icon"><use href="#i-bell"></use></svg></summary>
+            <div class="popover notice-popover"><strong>公告</strong><p data-notice>正在加载…</p></div>
+          </details>
+          <a class="header-contact" href="/contact">联系我们</a>
+          <a class="header-login" href="/sign-in">登录</a>
+          <details class="header-menu mobile-menu">
+            <summary aria-label="打开菜单"><svg class="icon"><use href="#i-menu"></use></svg></summary>
+            <nav class="popover" aria-label="移动端主导航">
+              <a href="/">主页</a>
+              <a href="/dashboard">控制台</a>
+              <a href="/pricing">模型广场</a>
+              <a href="/docs/zh-CN/" aria-current="page">文档</a>
+              <a href="/about">关于</a>
+              <a href="/sign-in">登录</a>
+            </nav>
+          </details>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="docs-mobile-bar"><button class="docs-menu-button" type="button" aria-label="打开文档导航" aria-controls="docs-sidebar" aria-expanded="false" data-menu><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path></svg><span>文档</span></button>
+      <button class="docs-mobile-search" type="button" aria-haspopup="dialog" aria-label="搜索文档" data-search><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-search"></use></svg></button></div><div class="docs-layout">
+    <aside class="sidebar" id="docs-sidebar" aria-label="文档">
+      <p class="sidebar-title"><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14M3 18V5a2 2 0 0 1 2-2h3a4 4 0 0 1 4 4 4 4 0 0 1 4-4h3a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1h-4a4 4 0 0 0-4 2 4 4 0 0 0-4-2H4a1 1 0 0 1-1-1Z"></path></svg> 文档</p>
+<button class="docs-search" type="button" aria-haspopup="dialog" aria-label="搜索文档" data-search>
+        <svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><span>搜索文档</span><kbd aria-hidden="true">⌘ K</kbd>
+      </button>
+    <nav aria-label="文档" data-category="api">
+        <div class="category-list"><a href="/docs/zh-CN/" class="category-link"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-book"></use></svg><span>用户指南</span></a><a href="/docs/zh-CN/installation/" class="category-link"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-layers"></use></svg><span>开发接入</span></a><a href="/docs/zh-CN/api/" class="category-link" aria-current="true"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-code"></use></svg><span>API 参考</span></a><a href="/docs/zh-CN/business/" class="category-link"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-out"></use></svg><span>商务合作</span></a></div><div class="sidebar-group"><a href="/docs/zh-CN/api/">API 参考</a><details class="sidebar-folder"><summary>模型</summary><a href="/docs/zh-CN/api/ai-model/models/list/listmodels/">原生OpenAI格式</a></details><details class="sidebar-folder"><summary>对话</summary><a href="/docs/zh-CN/api/ai-model/chat/openai/createchatcompletion/">ChatCompletions格式</a><a href="/docs/zh-CN/api/ai-model/chat/openai/createresponse/">Responses格式</a><a href="/docs/zh-CN/api/ai-model/chat/createmessage/">原生Claude格式</a><a href="/docs/zh-CN/api/ai-model/chat/gemini/geminirelayv1beta/">Gemini文本聊天</a></details><details class="sidebar-folder"><summary>向量与重排</summary><a href="/docs/zh-CN/api/ai-model/embeddings/createembedding/">原生OpenAI格式</a><a href="/docs/zh-CN/api/ai-model/rerank/creatererank/">文档重排序</a></details><details class="sidebar-folder" open=""><summary>图像</summary><a href="/docs/zh-CN/api/ai-model/images/openai/post-v1-images-generations/">生成图像</a><a href="/docs/zh-CN/api/ai-model/images/openai/post-v1-images-edits/" aria-current="page">编辑图像</a><a href="/docs/zh-CN/api/ai-model/images/qwen/createimage/">生成图像</a><a href="/docs/zh-CN/api/ai-model/images/qwen/editimage/">编辑图像</a></details><details class="sidebar-folder"><summary>音频</summary><a href="/docs/zh-CN/api/ai-model/audio/openai/createspeech/">文本转语音</a><a href="/docs/zh-CN/api/ai-model/audio/openai/createtranscription/">音频转录</a><a href="/docs/zh-CN/api/ai-model/audio/openai/createtranslation/">音频翻译</a></details><details class="sidebar-folder"><summary>视频</summary><a href="/docs/zh-CN/api/ai-model/videos/createvideogeneration/">创建视频生成任务</a><a href="/docs/zh-CN/api/ai-model/videos/getvideogeneration/">获取视频生成任务状态</a></details></div></nav>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <div class="article-bar">
+          <nav class="breadcrumbs" aria-label="文档">
+            <a href="/docs/zh-CN/api/">API 参考</a><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span aria-current="page">编辑图像</span>
+          </nav>
+        </div>
+        <header class="reference-heading"><h1>编辑图像</h1></header><div class="reference-content">
+<p class="content-callout">按模型在广场中列出的协议选择接口。下方参数、请求和响应示例供应用集成时查阅，具体可用性以账户和模型为准。</p><p>在给定原始图像和提示的情况下创建编辑或扩展图像。</p>
+<div><div><div><div class="endpoint-strip"><strong class="endpoint-method">POST</strong><code>/v1/images/edits/</code></div><div><h2 id="authorization"><a data-card="" href="#authorization">身份验证</a><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewbox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></h2><p>Bearer</p></div><div><div class="api-field"><div class="api-field-title"><span>Authorization</span><span>Bearer &lt;token&gt;</span></div><div><p>In: <code>header</code></p></div></div></div><div><h2 id="request-body"><a data-card="" href="#request-body">请求体</a><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewbox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></h2><p>multipart/form-data</p></div><div><div class="api-field"><div class="api-field-title"><span>image<span>*</span></span><span>file</span></div><div><p>要编辑的图像。必须是有效的 PNG 文件，小于 4MB，并且是方形的。如果未提供遮罩，图像必须具有透明度，将用作遮罩。</p><div><div><span>Format</span><code>binary</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>mask<span>?</span></span><span>file</span></div><div><p>附加图像，其完全透明区域（例如，alpha 为零的区域）指示image应编辑的位置。必须是有效的 PNG 文件，小于 4MB，并且尺寸与原始image相同。</p><div><div><span>Format</span><code>binary</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>prompt<span>*</span></span><span>string</span></div><div><p>所需图像的文本描述。最大长度为 1000 个字符。</p></div></div><div class="api-field"><div class="api-field-title"><span>n<span>?</span></span><span>string</span></div><div><p>要生成的图像数。必须介于 1 和 10 之间。</p></div></div><div class="api-field"><div class="api-field-title"><span>size<span>?</span></span><span>string</span></div><div><p>生成图像的大小。必须是<code>256x256</code>、<code>512x512</code>或 <code>1024x1024</code>之一。</p></div></div><div class="api-field"><div class="api-field-title"><span>response_format<span>?</span></span><span>string</span></div><div><p>生成的图像返回的格式。必须是<code>url</code>或<code>b64_json</code>。</p></div></div><div class="api-field"><div class="api-field-title"><span>user<span>?</span></span><span>string</span></div><div><p>代表您的最终用户的唯一标识符，可以帮助 OpenAI 监控和检测滥用行为。<a href="https://platform.openai.com/docs/guides/safety-best-practices/end-user-ids">了解更多</a>。</p></div></div><div class="api-field"><div class="api-field-title"><span>model<span>?</span></span><span>string</span></div><div></div></div></div><h2 id="response-body"><a data-card="" href="#response-body">响应体</a><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewbox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></h2><div><div data-state="closed"><h3 data-state="closed"><span type="button" aria-controls="radix-_R_77di55fiveiv9ivb_" aria-expanded="false" data-state="closed" id="radix-_R_37di55fiveiv9ivb_"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>200</span></h3><p>application/json</p><div data-state="closed" id="radix-_R_77di55fiveiv9ivb_" hidden="" role="region" aria-labelledby="radix-_R_37di55fiveiv9ivb_"></div></div></div></div><div><div><div dir="ltr"><div role="tablist" aria-orientation="horizontal" tabindex="-1"><button type="button" role="tab" aria-selected="true" aria-controls="radix-_R_2li55fiveiv9ivb_-content-curl" data-state="active" id="radix-_R_2li55fiveiv9ivb_-trigger-curl" tabindex="-1"><div></div>cURL</button></div><div data-state="active" role="tabpanel" aria-labelledby="radix-_R_2li55fiveiv9ivb_-trigger-curl" id="radix-_R_2li55fiveiv9ivb_-content-curl" tabindex="0"><figure dir="ltr" tabindex="-1"><div><button type="button" class="code-copy" aria-label="复制代码" title="复制代码"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></svg></button></div><div role="region" tabindex="0"><pre><code>curl -H "Authorization: Bearer ${NUBASE_API_KEY}" -X POST "https://llm.nubase.cn/v1/images/edits/" \
+  -F image="cmMtdXBsb2FkLTE2ODc4MzMzNDc3NTEtMjA=/31225951_59371037e9_small.png" \
+  -F prompt="A cute baby sea otter wearing a beret."</code></pre></div></figure></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2li55fiveiv9ivb_-trigger-js" hidden="" id="radix-_R_2li55fiveiv9ivb_-content-js" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2li55fiveiv9ivb_-trigger-go" hidden="" id="radix-_R_2li55fiveiv9ivb_-content-go" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2li55fiveiv9ivb_-trigger-python" hidden="" id="radix-_R_2li55fiveiv9ivb_-content-python" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2li55fiveiv9ivb_-trigger-java" hidden="" id="radix-_R_2li55fiveiv9ivb_-content-java" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2li55fiveiv9ivb_-trigger-csharp" hidden="" id="radix-_R_2li55fiveiv9ivb_-content-csharp" tabindex="0"></div></div><div dir="ltr"><div role="tablist" aria-orientation="horizontal" tabindex="-1"><button type="button" role="tab" aria-selected="true" aria-controls="radix-_R_3li55fiveiv9ivb_-content-200" data-state="active" id="radix-_R_3li55fiveiv9ivb_-trigger-200" tabindex="-1">200</button></div><div data-state="active" role="tabpanel" aria-labelledby="radix-_R_3li55fiveiv9ivb_-trigger-200" id="radix-_R_3li55fiveiv9ivb_-content-200" tabindex="0"><figure dir="ltr" tabindex="-1"><div><button type="button" class="code-copy" aria-label="复制代码" title="复制代码"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></svg></button></div><div role="region" tabindex="0"><pre tabindex="0"><code><span><span>{}</span></span></code></pre></div></figure></div></div></div></div></div></div><section class="openapi-schema"><h2 id="openapi-schema">OpenAPI 规范</h2><details><summary>查看规范</summary><pre><code>{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "编辑图像",
+    "version": "1.0.0",
+    "description": "在给定原始图像和提示的情况下创建编辑或扩展图像。\n\n"
+  },
+  "tags": [
+    {
+      "name": "图像（Images）/原生OpenAI格式"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "Bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/v1/images/edits/": {
+      "post": {
+        "tags": [
+          "图像（Images）/原生OpenAI格式"
+        ],
+        "summary": "编辑图像",
+        "description": "在给定原始图像和提示的情况下创建编辑或扩展图像。\n\n",
+        "operationId": "post-v1-images-edits",
+        "parameters": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "description": "要编辑的图像。必须是有效的 PNG 文件，小于 4MB，并且是方形的。如果未提供遮罩，图像必须具有透明度，将用作遮罩。",
+                    "type": "string",
+                    "format": "binary",
+                    "examples": [
+                      "cmMtdXBsb2FkLTE2ODc4MzMzNDc3NTEtMjA=/31225951_59371037e9_small.png"
+                    ]
+                  },
+                  "mask": {
+                    "description": "附加图像，其完全透明区域（例如，alpha 为零的区域）指示image应编辑的位置。必须是有效的 PNG 文件，小于 4MB，并且尺寸与原始image相同。",
+                    "type": "string",
+                    "format": "binary",
+                    "examples": [
+                      []
+                    ]
+                  },
+                  "prompt": {
+                    "description": "所需图像的文本描述。最大长度为 1000 个字符。",
+                    "type": "string",
+                    "examples": [
+                      "A cute baby sea otter wearing a beret."
+                    ]
+                  },
+                  "n": {
+                    "description": "要生成的图像数。必须介于 1 和 10 之间。",
+                    "type": "string",
+                    "examples": [
+                      "1"
+                    ]
+                  },
+                  "size": {
+                    "description": "生成图像的大小。必须是`256x256`、`512x512`或 `1024x1024`之一。",
+                    "type": "string",
+                    "examples": [
+                      "1024x1024"
+                    ]
+                  },
+                  "response_format": {
+                    "description": "生成的图像返回的格式。必须是`url`或`b64_json`。",
+                    "type": "string",
+                    "examples": [
+                      "url"
+                    ]
+                  },
+                  "user": {
+                    "description": "代表您的最终用户的唯一标识符，可以帮助 OpenAI 监控和检测滥用行为。[了解更多](https://platform.openai.com/docs/guides/safety-best-practices/end-user-ids)。",
+                    "type": "string",
+                    "examples": [
+                      ""
+                    ]
+                  },
+                  "model": {
+                    "type": "string",
+                    "examples": [
+                      "dall-e-2"
+                    ]
+                  }
+                },
+                "required": [
+                  "image",
+                  "prompt"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "x-apifox-orders": []
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}</code></pre></details></section></div></article>
+    </main>
+    </div>
+  <dialog class="search-dialog" aria-labelledby="search-title" data-search-dialog>
+    <div class="search-field">
+      <svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><label id="search-title" class="visually-hidden" for="search-query">搜索文档</label>
+      <input id="search-query" type="search" placeholder="搜索文档…" autocomplete="off" autofocus>
+      <button class="icon-button" type="button" aria-label="关闭搜索" data-close-search><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg></button>
+    </div>
+    <p class="search-hint">搜索本指南及相关主题。</p>
+    <p class="search-empty" hidden>没有找到匹配的主题。</p>
+    <div class="search-results" aria-label="搜索文档"></div>
+  </dialog>
+  <output class="visually-hidden" aria-live="polite" data-status></output>
+</body>
+</html>

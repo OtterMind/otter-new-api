@@ -1,0 +1,1085 @@
+<!doctype html>
+<html lang="zh-CN" data-doc-route="/docs/zh-CN/api/ai-model/chat/openai/createchatcompletion/">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="POST /v1/chat/completions">
+  <title>ChatCompletions格式 | Nubase 文档</title>
+  <script src="/landing/header.js" defer></script>
+  <link rel="stylesheet" href="/landing/styles.css">
+  <link rel="icon" href="/landing/assets/nubase-favicon.png">
+  <link rel="stylesheet" href="/docs/docs.css">
+  <script src="/landing/particles.js" defer></script><script src="/docs/docs.js" defer></script>
+</head>
+<body class="documentation">
+  <a class="skip-link" href="#content">跳到正文</a>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-arrow" viewbox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"></path></symbol>
+    <symbol id="i-out" viewbox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"></path></symbol>
+    <symbol id="i-book" viewbox="0 0 24 24"><path d="M12 7c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V6c-3-1-6-1-9 1Zm0 0v13"></path></symbol>
+    <symbol id="i-sun" viewbox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></symbol>
+    <symbol id="i-moon" viewbox="0 0 24 24"><path d="M20 15a8 8 0 0 1-11-11 9 9 0 1 0 11 11Z"></path></symbol>
+    <symbol id="i-bell" viewbox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"></path></symbol>
+    <symbol id="i-menu" viewbox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></symbol>
+    <symbol id="i-code" viewbox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"></path></symbol>
+    <symbol id="i-search" viewbox="0 0 24 24"><circle cx="11" cy="11" r="6"></circle><path d="m16 16 4 4"></path></symbol>
+    <symbol id="i-grid" viewbox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></symbol>
+    <symbol id="i-layers" viewbox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></symbol>
+    <symbol id="i-chart" viewbox="0 0 24 24"><path d="M4 4v16h16M8 15v-3m5 3V9m5 6V6"></path></symbol>
+    <symbol id="i-key" viewbox="0 0 24 24"><circle cx="8" cy="9" r="4"></circle><path d="m11 12 8 8m-3-3 3-3m-1 5 3-3"></path></symbol>
+    <symbol id="i-agent" viewbox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"></rect><path d="M12 7V3m-5 9v2m10-2v2m-8 3h6M2 12v4m20-4v4"></path></symbol>
+    <symbol id="i-spark" viewbox="0 0 24 24"><path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4L12 2Z"></path></symbol>
+    <symbol id="i-copy" viewbox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 4H6a2 2 0 0 0-2 2v10"></path></symbol>
+    <symbol id="i-check" viewbox="0 0 24 24"><path d="m5 12 4 4L19 6"></path></symbol>
+    <symbol id="i-chevron" viewbox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
+  </svg>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/"><img src="/landing/assets/nubase-mark.webp" alt="" width="28" height="28"><span>Nubase</span></a>
+      <div class="header-controls">
+        <nav class="desktop-nav" aria-label="主导航">
+          <a href="/">主页</a>
+          <a href="/dashboard">控制台</a>
+          <a href="/pricing">模型广场</a>
+          <a href="/docs/zh-CN/" aria-current="page">文档</a>
+          <a href="/about">关于</a>
+        </nav>
+        <div class="header-tools">
+          <details class="header-menu">
+            <summary aria-label="切换主题"><svg class="icon theme-icon"><use href="#i-sun"></use></svg></summary>
+            <div class="popover">
+              <button type="button" data-theme-choice="light">浅色</button>
+              <button type="button" data-theme-choice="dark">深色</button>
+              <button type="button" data-theme-choice="system">跟随系统</button>
+            </div>
+          </details>
+          <details class="header-menu desktop-tool">
+            <summary aria-label="公告"><svg class="icon"><use href="#i-bell"></use></svg></summary>
+            <div class="popover notice-popover"><strong>公告</strong><p data-notice>正在加载…</p></div>
+          </details>
+          <a class="header-contact" href="/contact">联系我们</a>
+          <a class="header-login" href="/sign-in">登录</a>
+          <details class="header-menu mobile-menu">
+            <summary aria-label="打开菜单"><svg class="icon"><use href="#i-menu"></use></svg></summary>
+            <nav class="popover" aria-label="移动端主导航">
+              <a href="/">主页</a>
+              <a href="/dashboard">控制台</a>
+              <a href="/pricing">模型广场</a>
+              <a href="/docs/zh-CN/" aria-current="page">文档</a>
+              <a href="/about">关于</a>
+              <a href="/sign-in">登录</a>
+            </nav>
+          </details>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="docs-mobile-bar"><button class="docs-menu-button" type="button" aria-label="打开文档导航" aria-controls="docs-sidebar" aria-expanded="false" data-menu><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path></svg><span>文档</span></button>
+      <button class="docs-mobile-search" type="button" aria-haspopup="dialog" aria-label="搜索文档" data-search><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-search"></use></svg></button></div><div class="docs-layout">
+    <aside class="sidebar" id="docs-sidebar" aria-label="文档">
+      <p class="sidebar-title"><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14M3 18V5a2 2 0 0 1 2-2h3a4 4 0 0 1 4 4 4 4 0 0 1 4-4h3a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1h-4a4 4 0 0 0-4 2 4 4 0 0 0-4-2H4a1 1 0 0 1-1-1Z"></path></svg> 文档</p>
+<button class="docs-search" type="button" aria-haspopup="dialog" aria-label="搜索文档" data-search>
+        <svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><span>搜索文档</span><kbd aria-hidden="true">⌘ K</kbd>
+      </button>
+    <nav aria-label="文档" data-category="api">
+        <div class="category-list"><a href="/docs/zh-CN/" class="category-link"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-book"></use></svg><span>用户指南</span></a><a href="/docs/zh-CN/installation/" class="category-link"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-layers"></use></svg><span>开发接入</span></a><a href="/docs/zh-CN/api/" class="category-link" aria-current="true"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-code"></use></svg><span>API 参考</span></a><a href="/docs/zh-CN/business/" class="category-link"><svg class="icon" viewbox="0 0 24 24" aria-hidden="true"><use href="#i-out"></use></svg><span>商务合作</span></a></div><div class="sidebar-group"><a href="/docs/zh-CN/api/">API 参考</a><details class="sidebar-folder"><summary>模型</summary><a href="/docs/zh-CN/api/ai-model/models/list/listmodels/">原生OpenAI格式</a></details><details class="sidebar-folder" open=""><summary>对话</summary><a href="/docs/zh-CN/api/ai-model/chat/openai/createchatcompletion/" aria-current="page">ChatCompletions格式</a><a href="/docs/zh-CN/api/ai-model/chat/openai/createresponse/">Responses格式</a><a href="/docs/zh-CN/api/ai-model/chat/createmessage/">原生Claude格式</a><a href="/docs/zh-CN/api/ai-model/chat/gemini/geminirelayv1beta/">Gemini文本聊天</a></details><details class="sidebar-folder"><summary>向量与重排</summary><a href="/docs/zh-CN/api/ai-model/embeddings/createembedding/">原生OpenAI格式</a><a href="/docs/zh-CN/api/ai-model/rerank/creatererank/">文档重排序</a></details><details class="sidebar-folder"><summary>图像</summary><a href="/docs/zh-CN/api/ai-model/images/openai/post-v1-images-generations/">生成图像</a><a href="/docs/zh-CN/api/ai-model/images/openai/post-v1-images-edits/">编辑图像</a><a href="/docs/zh-CN/api/ai-model/images/qwen/createimage/">生成图像</a><a href="/docs/zh-CN/api/ai-model/images/qwen/editimage/">编辑图像</a></details><details class="sidebar-folder"><summary>音频</summary><a href="/docs/zh-CN/api/ai-model/audio/openai/createspeech/">文本转语音</a><a href="/docs/zh-CN/api/ai-model/audio/openai/createtranscription/">音频转录</a><a href="/docs/zh-CN/api/ai-model/audio/openai/createtranslation/">音频翻译</a></details><details class="sidebar-folder"><summary>视频</summary><a href="/docs/zh-CN/api/ai-model/videos/createvideogeneration/">创建视频生成任务</a><a href="/docs/zh-CN/api/ai-model/videos/getvideogeneration/">获取视频生成任务状态</a></details></div></nav>
+    </aside>
+    <main id="content" tabindex="-1">
+      <article>
+        <div class="article-bar">
+          <nav class="breadcrumbs" aria-label="文档">
+            <a href="/docs/zh-CN/api/">API 参考</a><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span aria-current="page">ChatCompletions格式</span>
+          </nav>
+        </div>
+        <header class="reference-heading"><h1>ChatCompletions格式</h1></header><div class="reference-content">
+<p class="content-callout">按模型在广场中列出的协议选择接口。下方参数、请求和响应示例供应用集成时查阅，具体可用性以账户和模型为准。</p><p>根据对话历史创建模型响应。支持流式和非流式响应。</p>
+<p>兼容 OpenAI Chat Completions API。</p>
+<div><div><div><div class="endpoint-strip"><strong class="endpoint-method">POST</strong><code>/v1/chat/completions</code></div><div><h2 id="authorization"><a data-card="" href="#authorization">身份验证</a><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewbox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></h2><p>BearerAuth</p></div><div><div class="api-field"><div class="api-field-title"><span>Authorization</span><span>Bearer &lt;token&gt;</span></div><div><p>使用 Bearer Token 认证。
+格式: <code>Authorization: Bearer sk-xxxxxx</code></p><p>In: <code>header</code></p></div></div></div><div><h2 id="request-body"><a data-card="" href="#request-body">请求体</a><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewbox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></h2><p>application/json</p></div><div><div class="api-field"><div class="api-field-title"><span>model<span>*</span></span><span>string</span></div><div><p>模型 ID</p></div></div><div class="api-field"><div class="api-field-title"><span>messages<span>*</span></span><span type="button" aria-expanded="false" aria-controls="radix-_R_4hbmdq55fiveiv9ivb_" data-state="closed">array&lt;object&gt;</span></div><div><p>对话消息列表</p></div></div><div class="api-field"><div class="api-field-title"><span>temperature<span>?</span></span><span>number</span></div><div><p>采样温度</p><div><div><span>默认</span><code>1</code></div><div><span>Range</span><code>0 &lt;= value &lt;= 2</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>top_p<span>?</span></span><span>number</span></div><div><p>核采样参数</p><div><div><span>默认</span><code>1</code></div><div><span>Range</span><code>0 &lt;= value &lt;= 1</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>n<span>?</span></span><span>integer</span></div><div><p>生成数量</p><div><div><span>默认</span><code>1</code></div><div><span>Range</span><code>1 &lt;= value</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>stream<span>?</span></span><span>boolean</span></div><div><p>是否流式响应</p><div><div><span>默认</span><code>false</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>stream_options<span>?</span></span><span type="button" aria-expanded="false" aria-controls="radix-_R_4jrmdq55fiveiv9ivb_" data-state="closed">object</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>stop<span>?</span></span><span><span>string</span><span>|</span><span type="button" aria-expanded="false" aria-controls="radix-_R_2kkbmdq55fiveiv9ivb_" data-state="closed">array&lt;string&gt;</span></span></div><div><p>停止序列</p></div></div><div class="api-field"><div class="api-field-title"><span>max_tokens<span>?</span></span><span>integer</span></div><div><p>最大生成 Token 数</p></div></div><div class="api-field"><div class="api-field-title"><span>max_completion_tokens<span>?</span></span><span>integer</span></div><div><p>最大补全 Token 数</p></div></div><div class="api-field"><div class="api-field-title"><span>presence_penalty<span>?</span></span><span>number</span></div><div><div><div><span>默认</span><code>0</code></div><div><span>Range</span><code>-2 &lt;= value &lt;= 2</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>frequency_penalty<span>?</span></span><span>number</span></div><div><div><div><span>默认</span><code>0</code></div><div><span>Range</span><code>-2 &lt;= value &lt;= 2</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>logit_bias<span>?</span></span><span type="button" aria-expanded="false" aria-controls="radix-_R_4mrmdq55fiveiv9ivb_" data-state="closed">object</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>user<span>?</span></span><span>string</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>tools<span>?</span></span><span type="button" aria-expanded="false" aria-controls="radix-_R_4nrmdq55fiveiv9ivb_" data-state="closed">array&lt;object&gt;</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>tool_choice<span>?</span></span><span><span>string</span><span>|</span><span type="button" aria-expanded="false" aria-controls="radix-_R_2kobmdq55fiveiv9ivb_" data-state="closed">object</span></span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>response_format<span>?</span></span><span type="button" aria-expanded="false" aria-controls="radix-_R_4ormdq55fiveiv9ivb_" data-state="closed">object</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>seed<span>?</span></span><span>integer</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>reasoning_effort<span>?</span></span><span>string</span></div><div><p>推理强度 (用于支持推理的模型)</p><div><div><span>Value in</span><code>"low" | "medium" | "high"</code></div></div></div></div><div class="api-field"><div class="api-field-title"><span>modalities<span>?</span></span><span>array&lt;string&gt;</span></div><div></div></div><div class="api-field"><div class="api-field-title"><span>audio<span>?</span></span><span type="button" aria-expanded="false" aria-controls="radix-_R_4qrmdq55fiveiv9ivb_" data-state="closed">object</span></div><div></div></div></div><h2 id="response-body"><a data-card="" href="#response-body">响应体</a><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewbox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></h2><div><div data-state="closed"><h3 data-state="closed"><span type="button" aria-controls="radix-_R_b7dq55fiveiv9ivb_" aria-expanded="false" data-state="closed" id="radix-_R_37dq55fiveiv9ivb_"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>200</span></h3><p>application/json</p><div data-state="closed" id="radix-_R_b7dq55fiveiv9ivb_" hidden="" role="region" aria-labelledby="radix-_R_37dq55fiveiv9ivb_"></div></div><div data-state="closed"><h3 data-state="closed"><span type="button" aria-controls="radix-_R_d7dq55fiveiv9ivb_" aria-expanded="false" data-state="closed" id="radix-_R_57dq55fiveiv9ivb_"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>400</span></h3><p>application/json</p><div data-state="closed" id="radix-_R_d7dq55fiveiv9ivb_" hidden="" role="region" aria-labelledby="radix-_R_57dq55fiveiv9ivb_"></div></div><div data-state="closed"><h3 data-state="closed"><span type="button" aria-controls="radix-_R_f7dq55fiveiv9ivb_" aria-expanded="false" data-state="closed" id="radix-_R_77dq55fiveiv9ivb_"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>429</span></h3><p>application/json</p><div data-state="closed" id="radix-_R_f7dq55fiveiv9ivb_" hidden="" role="region" aria-labelledby="radix-_R_77dq55fiveiv9ivb_"></div></div></div></div><div><div><div dir="ltr"><div role="tablist" aria-orientation="horizontal" tabindex="-1"><button type="button" role="tab" aria-selected="true" aria-controls="radix-_R_2lq55fiveiv9ivb_-content-curl" data-state="active" id="radix-_R_2lq55fiveiv9ivb_-trigger-curl" tabindex="-1"><div></div>cURL</button></div><div data-state="active" role="tabpanel" aria-labelledby="radix-_R_2lq55fiveiv9ivb_-trigger-curl" id="radix-_R_2lq55fiveiv9ivb_-content-curl" tabindex="0"><figure dir="ltr" tabindex="-1"><div><button type="button" class="code-copy" aria-label="复制代码" title="复制代码"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></svg></button></div><div role="region" tabindex="0"><pre><code>curl -H "Authorization: Bearer ${NUBASE_API_KEY}" -X POST "https://llm.nubase.cn/v1/chat/completions" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "MODEL_ID",
+    "messages": [
+      {
+        "role": "system",
+        "content": "string"
+      }
+    ]
+  }'</code></pre></div></figure></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2lq55fiveiv9ivb_-trigger-js" hidden="" id="radix-_R_2lq55fiveiv9ivb_-content-js" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2lq55fiveiv9ivb_-trigger-go" hidden="" id="radix-_R_2lq55fiveiv9ivb_-content-go" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2lq55fiveiv9ivb_-trigger-python" hidden="" id="radix-_R_2lq55fiveiv9ivb_-content-python" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2lq55fiveiv9ivb_-trigger-java" hidden="" id="radix-_R_2lq55fiveiv9ivb_-content-java" tabindex="0"></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_2lq55fiveiv9ivb_-trigger-csharp" hidden="" id="radix-_R_2lq55fiveiv9ivb_-content-csharp" tabindex="0"></div></div><div dir="ltr"><div role="tablist" aria-orientation="horizontal" tabindex="-1"><button type="button" role="tab" aria-selected="true" aria-controls="radix-_R_3lq55fiveiv9ivb_-content-200" data-state="active" id="radix-_R_3lq55fiveiv9ivb_-trigger-200" tabindex="-1">200</button><button type="button" role="tab" aria-selected="false" aria-controls="radix-_R_3lq55fiveiv9ivb_-content-400" data-state="inactive" id="radix-_R_3lq55fiveiv9ivb_-trigger-400" tabindex="-1">400</button><button type="button" role="tab" aria-selected="false" aria-controls="radix-_R_3lq55fiveiv9ivb_-content-429" data-state="inactive" id="radix-_R_3lq55fiveiv9ivb_-trigger-429" tabindex="-1">429</button></div><div data-state="active" role="tabpanel" aria-labelledby="radix-_R_3lq55fiveiv9ivb_-trigger-200" id="radix-_R_3lq55fiveiv9ivb_-content-200" tabindex="0"><figure dir="ltr" tabindex="-1"><div><button type="button" class="code-copy" aria-label="复制代码" title="复制代码"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></svg></button></div><div role="region" tabindex="0"><pre tabindex="0"><code><span><span>{</span></span>
+<span><span>  "id"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>  "object"</span><span>: </span><span>"chat.completion"</span><span>,</span></span>
+<span><span>  "created"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>  "model"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>  "choices"</span><span>: [</span></span>
+<span><span>    {</span></span>
+<span><span>      "index"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>      "message"</span><span>: {</span></span>
+<span><span>        "role"</span><span>: </span><span>"system"</span><span>,</span></span>
+<span><span>        "content"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>        "name"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>        "tool_calls"</span><span>: [</span></span>
+<span><span>          {</span></span>
+<span><span>            "id"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>            "type"</span><span>: </span><span>"function"</span><span>,</span></span>
+<span><span>            "function"</span><span>: {</span></span>
+<span><span>              "name"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>              "arguments"</span><span>: </span><span>"string"</span></span>
+<span><span>            }</span></span>
+<span><span>          }</span></span>
+<span><span>        ],</span></span>
+<span><span>        "tool_call_id"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>        "reasoning_content"</span><span>: </span><span>"string"</span></span>
+<span><span>      },</span></span>
+<span><span>      "finish_reason"</span><span>: </span><span>"stop"</span></span>
+<span><span>    }</span></span>
+<span><span>  ],</span></span>
+<span><span>  "usage"</span><span>: {</span></span>
+<span><span>    "prompt_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>    "completion_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>    "total_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>    "prompt_tokens_details"</span><span>: {</span></span>
+<span><span>      "cached_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>      "text_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>      "audio_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>      "image_tokens"</span><span>: </span><span>0</span></span>
+<span><span>    },</span></span>
+<span><span>    "completion_tokens_details"</span><span>: {</span></span>
+<span><span>      "text_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>      "audio_tokens"</span><span>: </span><span>0</span><span>,</span></span>
+<span><span>      "reasoning_tokens"</span><span>: </span><span>0</span></span>
+<span><span>    }</span></span>
+<span><span>  },</span></span>
+<span><span>  "system_fingerprint"</span><span>: </span><span>"string"</span></span>
+<span><span>}</span></span></code></pre></div></figure></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_3lq55fiveiv9ivb_-trigger-400" id="radix-_R_3lq55fiveiv9ivb_-content-400" tabindex="0"><figure dir="ltr" tabindex="-1"><div><button type="button" class="code-copy" aria-label="复制代码" title="复制代码"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></svg></button></div><div role="region" tabindex="0"><pre tabindex="0"><code><span><span>{</span></span>
+<span><span>  "error"</span><span>: {</span></span>
+<span><span>    "message"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>    "type"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>    "param"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>    "code"</span><span>: </span><span>"string"</span></span>
+<span><span>  }</span></span>
+<span><span>}</span></span></code></pre></div></figure></div><div data-state="inactive" role="tabpanel" aria-labelledby="radix-_R_3lq55fiveiv9ivb_-trigger-429" id="radix-_R_3lq55fiveiv9ivb_-content-429" tabindex="0"><figure dir="ltr" tabindex="-1"><div><button type="button" class="code-copy" aria-label="复制代码" title="复制代码"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewbox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></svg></button></div><div role="region" tabindex="0"><pre tabindex="0"><code><span><span>{</span></span>
+<span><span>  "error"</span><span>: {</span></span>
+<span><span>    "message"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>    "type"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>    "param"</span><span>: </span><span>"string"</span><span>,</span></span>
+<span><span>    "code"</span><span>: </span><span>"string"</span></span>
+<span><span>  }</span></span>
+<span><span>}</span></span></code></pre></div></figure></div></div></div></div></div></div><section class="openapi-schema"><h2 id="openapi-schema">OpenAPI 规范</h2><details><summary>查看规范</summary><pre><code>{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ChatCompletions格式",
+    "version": "1.0.0",
+    "description": "根据对话历史创建模型响应。支持流式和非流式响应。\n\n兼容 OpenAI Chat Completions API。\n"
+  },
+  "tags": [
+    {
+      "name": "聊天（Chat）/原生OpenAI格式"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "使用 Bearer Token 认证。\n格式: `Authorization: Bearer sk-xxxxxx`\n"
+      }
+    }
+  },
+  "paths": {
+    "/v1/chat/completions": {
+      "post": {
+        "tags": [
+          "聊天（Chat）/原生OpenAI格式"
+        ],
+        "summary": "ChatCompletions格式",
+        "description": "根据对话历史创建模型响应。支持流式和非流式响应。\n\n兼容 OpenAI Chat Completions API。\n",
+        "operationId": "createchatcompletion",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model",
+                  "messages"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "description": "模型 ID",
+                    "examples": [
+                      "gpt-4"
+                    ]
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "role",
+                        "content"
+                      ],
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "system",
+                            "user",
+                            "assistant",
+                            "tool",
+                            "developer"
+                          ],
+                          "description": "消息角色"
+                        },
+                        "content": {
+                          "oneOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "text",
+                                      "image_url",
+                                      "input_audio",
+                                      "file",
+                                      "video_url"
+                                    ]
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "image_url": {
+                                    "type": "object",
+                                    "properties": {
+                                      "url": {
+                                        "type": "string",
+                                        "description": "图片 URL 或 base64"
+                                      },
+                                      "detail": {
+                                        "type": "string",
+                                        "enum": [
+                                          "low",
+                                          "high",
+                                          "auto"
+                                        ]
+                                      }
+                                    },
+                                    "x-apifox-orders": [
+                                      "url",
+                                      "detail"
+                                    ]
+                                  },
+                                  "input_audio": {
+                                    "type": "object",
+                                    "properties": {
+                                      "data": {
+                                        "type": "string",
+                                        "description": "Base64 编码的音频数据"
+                                      },
+                                      "format": {
+                                        "type": "string",
+                                        "enum": [
+                                          "wav",
+                                          "mp3"
+                                        ]
+                                      }
+                                    },
+                                    "x-apifox-orders": [
+                                      "data",
+                                      "format"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "filename": {
+                                        "type": "string"
+                                      },
+                                      "file_data": {
+                                        "type": "string"
+                                      },
+                                      "file_id": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "x-apifox-orders": [
+                                      "filename",
+                                      "file_data",
+                                      "file_id"
+                                    ]
+                                  },
+                                  "video_url": {
+                                    "type": "object",
+                                    "properties": {
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "x-apifox-orders": [
+                                      "url"
+                                    ]
+                                  }
+                                },
+                                "x-apifox-orders": [
+                                  "type",
+                                  "text",
+                                  "image_url",
+                                  "input_audio",
+                                  "file",
+                                  "video_url"
+                                ]
+                              }
+                            }
+                          ],
+                          "description": "消息内容"
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "发送者名称"
+                        },
+                        "tool_calls": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string",
+                                "examples": [
+                                  "function"
+                                ]
+                              },
+                              "function": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "arguments": {
+                                    "type": "string"
+                                  }
+                                },
+                                "x-apifox-orders": [
+                                  "name",
+                                  "arguments"
+                                ]
+                              }
+                            },
+                            "x-apifox-orders": [
+                              "id",
+                              "type",
+                              "function"
+                            ]
+                          }
+                        },
+                        "tool_call_id": {
+                          "type": "string",
+                          "description": "工具调用 ID（用于 tool 角色消息）"
+                        },
+                        "reasoning_content": {
+                          "type": "string",
+                          "description": "推理内容"
+                        }
+                      },
+                      "x-apifox-orders": [
+                        "role",
+                        "content",
+                        "name",
+                        "tool_calls",
+                        "tool_call_id",
+                        "reasoning_content"
+                      ]
+                    },
+                    "description": "对话消息列表"
+                  },
+                  "temperature": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2,
+                    "default": 1,
+                    "description": "采样温度"
+                  },
+                  "top_p": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 1,
+                    "description": "核采样参数"
+                  },
+                  "n": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 1,
+                    "description": "生成数量"
+                  },
+                  "stream": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "是否流式响应"
+                  },
+                  "stream_options": {
+                    "type": "object",
+                    "properties": {
+                      "include_usage": {
+                        "type": "boolean"
+                      }
+                    },
+                    "x-apifox-orders": [
+                      "include_usage"
+                    ]
+                  },
+                  "stop": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ],
+                    "description": "停止序列"
+                  },
+                  "max_tokens": {
+                    "type": "integer",
+                    "description": "最大生成 Token 数"
+                  },
+                  "max_completion_tokens": {
+                    "type": "integer",
+                    "description": "最大补全 Token 数"
+                  },
+                  "presence_penalty": {
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2,
+                    "default": 0
+                  },
+                  "frequency_penalty": {
+                    "type": "number",
+                    "minimum": -2,
+                    "maximum": 2,
+                    "default": 0
+                  },
+                  "logit_bias": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number"
+                    },
+                    "properties": {},
+                    "x-apifox-orders": []
+                  },
+                  "user": {
+                    "type": "string"
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "examples": [
+                            "function"
+                          ]
+                        },
+                        "function": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "parameters": {
+                              "type": "object",
+                              "description": "JSON Schema 格式的参数定义",
+                              "properties": {},
+                              "x-apifox-orders": []
+                            }
+                          },
+                          "x-apifox-orders": [
+                            "name",
+                            "description",
+                            "parameters"
+                          ]
+                        }
+                      },
+                      "x-apifox-orders": [
+                        "type",
+                        "function"
+                      ]
+                    }
+                  },
+                  "tool_choice": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "auto",
+                          "required"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string"
+                          },
+                          "function": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "x-apifox-orders": [
+                              "name"
+                            ]
+                          }
+                        },
+                        "x-apifox-orders": [
+                          "type",
+                          "function"
+                        ]
+                      }
+                    ]
+                  },
+                  "response_format": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "text",
+                          "json_object",
+                          "json_schema"
+                        ]
+                      },
+                      "json_schema": {
+                        "type": "object",
+                        "description": "JSON Schema 定义",
+                        "properties": {},
+                        "x-apifox-orders": []
+                      }
+                    },
+                    "x-apifox-orders": [
+                      "type",
+                      "json_schema"
+                    ]
+                  },
+                  "seed": {
+                    "type": "integer"
+                  },
+                  "reasoning_effort": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high"
+                    ],
+                    "description": "推理强度 (用于支持推理的模型)"
+                  },
+                  "modalities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "audio"
+                      ]
+                    }
+                  },
+                  "audio": {
+                    "type": "object",
+                    "properties": {
+                      "voice": {
+                        "type": "string"
+                      },
+                      "format": {
+                        "type": "string"
+                      }
+                    },
+                    "x-apifox-orders": [
+                      "voice",
+                      "format"
+                    ]
+                  }
+                },
+                "x-apifox-orders": [
+                  "model",
+                  "messages",
+                  "temperature",
+                  "top_p",
+                  "n",
+                  "stream",
+                  "stream_options",
+                  "stop",
+                  "max_tokens",
+                  "max_completion_tokens",
+                  "presence_penalty",
+                  "frequency_penalty",
+                  "logit_bias",
+                  "user",
+                  "tools",
+                  "tool_choice",
+                  "response_format",
+                  "seed",
+                  "reasoning_effort",
+                  "modalities",
+                  "audio"
+                ]
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功创建响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "object": {
+                      "type": "string",
+                      "examples": [
+                        "chat.completion"
+                      ]
+                    },
+                    "created": {
+                      "type": "integer"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "choices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "index": {
+                            "type": "integer"
+                          },
+                          "message": {
+                            "type": "object",
+                            "required": [
+                              "role",
+                              "content"
+                            ],
+                            "properties": {
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "system",
+                                  "user",
+                                  "assistant",
+                                  "tool",
+                                  "developer"
+                                ],
+                                "description": "消息角色"
+                              },
+                              "content": {
+                                "oneOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "type": "string",
+                                          "enum": [
+                                            "text",
+                                            "image_url",
+                                            "input_audio",
+                                            "file",
+                                            "video_url"
+                                          ]
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        },
+                                        "image_url": {
+                                          "type": "object",
+                                          "properties": {
+                                            "url": {
+                                              "type": "string",
+                                              "description": "图片 URL 或 base64"
+                                            },
+                                            "detail": {
+                                              "type": "string",
+                                              "enum": [
+                                                "low",
+                                                "high",
+                                                "auto"
+                                              ]
+                                            }
+                                          },
+                                          "x-apifox-orders": [
+                                            "url",
+                                            "detail"
+                                          ]
+                                        },
+                                        "input_audio": {
+                                          "type": "object",
+                                          "properties": {
+                                            "data": {
+                                              "type": "string",
+                                              "description": "Base64 编码的音频数据"
+                                            },
+                                            "format": {
+                                              "type": "string",
+                                              "enum": [
+                                                "wav",
+                                                "mp3"
+                                              ]
+                                            }
+                                          },
+                                          "x-apifox-orders": [
+                                            "data",
+                                            "format"
+                                          ]
+                                        },
+                                        "file": {
+                                          "type": "object",
+                                          "properties": {
+                                            "filename": {
+                                              "type": "string"
+                                            },
+                                            "file_data": {
+                                              "type": "string"
+                                            },
+                                            "file_id": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "x-apifox-orders": [
+                                            "filename",
+                                            "file_data",
+                                            "file_id"
+                                          ]
+                                        },
+                                        "video_url": {
+                                          "type": "object",
+                                          "properties": {
+                                            "url": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "x-apifox-orders": [
+                                            "url"
+                                          ]
+                                        }
+                                      },
+                                      "x-apifox-orders": [
+                                        "type",
+                                        "text",
+                                        "image_url",
+                                        "input_audio",
+                                        "file",
+                                        "video_url"
+                                      ]
+                                    }
+                                  }
+                                ],
+                                "description": "消息内容"
+                              },
+                              "name": {
+                                "type": "string",
+                                "description": "发送者名称"
+                              },
+                              "tool_calls": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "examples": [
+                                        "function"
+                                      ]
+                                    },
+                                    "function": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "arguments": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "x-apifox-orders": [
+                                        "name",
+                                        "arguments"
+                                      ]
+                                    }
+                                  },
+                                  "x-apifox-orders": [
+                                    "id",
+                                    "type",
+                                    "function"
+                                  ]
+                                }
+                              },
+                              "tool_call_id": {
+                                "type": "string",
+                                "description": "工具调用 ID（用于 tool 角色消息）"
+                              },
+                              "reasoning_content": {
+                                "type": "string",
+                                "description": "推理内容"
+                              }
+                            },
+                            "x-apifox-orders": [
+                              "role",
+                              "content",
+                              "name",
+                              "tool_calls",
+                              "tool_call_id",
+                              "reasoning_content"
+                            ]
+                          },
+                          "finish_reason": {
+                            "type": "string",
+                            "enum": [
+                              "stop",
+                              "length",
+                              "tool_calls",
+                              "content_filter"
+                            ]
+                          }
+                        },
+                        "x-apifox-orders": [
+                          "index",
+                          "message",
+                          "finish_reason"
+                        ]
+                      }
+                    },
+                    "usage": {
+                      "type": "object",
+                      "properties": {
+                        "prompt_tokens": {
+                          "type": "integer",
+                          "description": "提示词 Token 数"
+                        },
+                        "completion_tokens": {
+                          "type": "integer",
+                          "description": "补全 Token 数"
+                        },
+                        "total_tokens": {
+                          "type": "integer",
+                          "description": "总 Token 数"
+                        },
+                        "prompt_tokens_details": {
+                          "type": "object",
+                          "properties": {
+                            "cached_tokens": {
+                              "type": "integer"
+                            },
+                            "text_tokens": {
+                              "type": "integer"
+                            },
+                            "audio_tokens": {
+                              "type": "integer"
+                            },
+                            "image_tokens": {
+                              "type": "integer"
+                            }
+                          },
+                          "x-apifox-orders": [
+                            "cached_tokens",
+                            "text_tokens",
+                            "audio_tokens",
+                            "image_tokens"
+                          ]
+                        },
+                        "completion_tokens_details": {
+                          "type": "object",
+                          "properties": {
+                            "text_tokens": {
+                              "type": "integer"
+                            },
+                            "audio_tokens": {
+                              "type": "integer"
+                            },
+                            "reasoning_tokens": {
+                              "type": "integer"
+                            }
+                          },
+                          "x-apifox-orders": [
+                            "text_tokens",
+                            "audio_tokens",
+                            "reasoning_tokens"
+                          ]
+                        }
+                      },
+                      "x-apifox-orders": [
+                        "prompt_tokens",
+                        "completion_tokens",
+                        "total_tokens",
+                        "prompt_tokens_details",
+                        "completion_tokens_details"
+                      ]
+                    },
+                    "system_fingerprint": {
+                      "type": "string"
+                    }
+                  },
+                  "x-apifox-orders": [
+                    "id",
+                    "object",
+                    "created",
+                    "model",
+                    "choices",
+                    "usage",
+                    "system_fingerprint"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string",
+                          "description": "错误信息"
+                        },
+                        "type": {
+                          "type": "string",
+                          "description": "错误类型"
+                        },
+                        "param": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "相关参数"
+                        },
+                        "code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "错误代码"
+                        }
+                      },
+                      "x-apifox-orders": [
+                        "message",
+                        "type",
+                        "param",
+                        "code"
+                      ]
+                    }
+                  },
+                  "x-apifox-orders": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求频率限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string",
+                          "description": "错误信息"
+                        },
+                        "type": {
+                          "type": "string",
+                          "description": "错误类型"
+                        },
+                        "param": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "相关参数"
+                        },
+                        "code": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "错误代码"
+                        }
+                      },
+                      "x-apifox-orders": [
+                        "message",
+                        "type",
+                        "param",
+                        "code"
+                      ]
+                    }
+                  },
+                  "x-apifox-orders": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}</code></pre></details></section></div></article>
+    </main>
+    </div>
+  <dialog class="search-dialog" aria-labelledby="search-title" data-search-dialog>
+    <div class="search-field">
+      <svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><label id="search-title" class="visually-hidden" for="search-query">搜索文档</label>
+      <input id="search-query" type="search" placeholder="搜索文档…" autocomplete="off" autofocus>
+      <button class="icon-button" type="button" aria-label="关闭搜索" data-close-search><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg></button>
+    </div>
+    <p class="search-hint">搜索本指南及相关主题。</p>
+    <p class="search-empty" hidden>没有找到匹配的主题。</p>
+    <div class="search-results" aria-label="搜索文档"></div>
+  </dialog>
+  <output class="visually-hidden" aria-live="polite" data-status></output>
+</body>
+</html>

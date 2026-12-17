@@ -1,0 +1,106 @@
+.brand-footer {
+  --footer-height: clamp(400px, 36vw, 515px);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: var(--footer-height);
+  padding: 40px 2.25vw 0;
+  background: #141414;
+  color: #ddd;
+}
+.footer-stage {
+  position: absolute;
+  z-index: -1;
+  inset: 12.5% 0 0;
+  display: flex;
+  pointer-events: none;
+}
+.footer-stage canvas {
+  width: 50%;
+  height: 100%;
+  display: block;
+}
+.footer-directory {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: clamp(32px, 7vw, 110px);
+  justify-content: center;
+  align-items: start;
+  font-size: 14px;
+}
+.footer-product,
+.footer-resources {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+.footer-resources {
+  padding-left: clamp(20px, 3vw, 46px);
+  border-left: 1px solid #454545;
+  color: #aaa;
+}
+.footer-directory a {
+  line-height: 1.65;
+  white-space: nowrap;
+}
+.brand-footer a:hover {
+  color: #88ceff;
+}
+.footer-credit {
+  margin: 24px auto 0;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #aaa;
+  pointer-events: none;
+}
+.footer-word {
+  padding-top: 18px;
+  font:
+    700 min(25vw, 320px)/0.74 Arial,
+    Helvetica,
+    sans-serif;
+  letter-spacing: -0.078em;
+  color: #2b2b2b;
+  pointer-events: none;
+  user-select: none;
+}
+.footer-word span {
+  display: inline-block;
+  transform-origin: left bottom;
+}
+@media (max-width: 720px) {
+  .brand-footer {
+    --footer-height: clamp(345px, 55vw, 380px);
+    padding: 32px 18px 0;
+  }
+  .footer-directory {
+    grid-template-columns: auto auto;
+    gap: clamp(36px, 12vw, 72px);
+  }
+  .footer-resources {
+    border: 0;
+    padding: 0;
+  }
+  .footer-product,
+  .footer-resources {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .footer-stage {
+    top: 54%;
+    bottom: 0;
+  }
+  .footer-credit {
+    margin-top: 28px;
+    font-size: 11px;
+  }
+  .footer-word {
+    font-size: 27vw;
+  }
+}

@@ -42,7 +42,7 @@ func ServeFrontendFiles(frontendFS static.ServeFileSystem) gin.HandlerFunc {
 		c.Abort()
 		if !strings.Contains(c.GetHeader("Accept-Encoding"), "gzip") ||
 			ginGzip.DefaultExcludedExtentions.Contains(path.Ext(urlPath)) ||
-			strings.HasSuffix(urlPath, "/index.html") {
+			strings.HasSuffix(urlPath, "/") || strings.HasSuffix(urlPath, "/index.html") {
 			fileServer.ServeHTTP(c.Writer, c.Request)
 			return
 		}

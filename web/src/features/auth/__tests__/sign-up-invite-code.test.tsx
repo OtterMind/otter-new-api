@@ -52,7 +52,7 @@ async function renderSignUp(requireConsent = false) {
       <Toaster />
     </QueryClientProvider>
   )
-  await screen.findByRole('heading', { level: 2 })
+  await screen.findByRole('heading', { level: 1, name: '创建账户' })
 }
 
 afterEach(() => {
@@ -68,14 +68,11 @@ it('submits trimmed invitation code entered in the sign-up form', async () => {
 
   await renderSignUp()
 
-  await user.type(screen.getByLabelText('Username'), 'newuser')
-  await user.type(screen.getByLabelText('Password'), 'Password123')
-  await user.type(screen.getByLabelText('Confirm password'), 'Password123')
-  await user.type(
-    screen.getByLabelText('Invitation Code (optional)'),
-    '  VIP-2026  '
-  )
-  await user.click(screen.getByRole('button', { name: 'Create account' }))
+  await user.type(screen.getByLabelText('用户名'), 'newuser')
+  await user.type(screen.getByLabelText('密码'), 'Password123')
+  await user.type(screen.getByLabelText('确认密码'), 'Password123')
+  await user.type(screen.getByLabelText('邀请码（可选）'), '  VIP-2026  ')
+  await user.click(screen.getByRole('button', { name: '创建账户' }))
 
   await waitFor(() => {
     expect(post).toHaveBeenCalledWith(
@@ -95,7 +92,7 @@ it('prefills invitation code from URL query parameter', async () => {
 
   await renderSignUp()
 
-  const input = screen.getByLabelText('Invitation Code (optional)')
+  const input = screen.getByLabelText('邀请码（可选）')
   await waitFor(() => {
     expect(input).toHaveValue('URL-VIP-99')
     expect(window.location.search).not.toContain('invite_code')
@@ -106,13 +103,31 @@ it('removes only the invitation fragment and still requires consent', async () =
   const user = userEvent.setup()
   window.history.replaceState({}, '', '/sign-up?lang=en#invite_code=JOIN2026')
   await renderSignUp(true)
-  expect(screen.getByLabelText('Invitation Code (optional)')).toHaveValue(
-    'JOIN2026'
-  )
+  expect(screen.getByLabelText('邀请码（可选）')).toHaveValue('JOIN2026')
   expect(window.location.hash).toBe('')
   expect(window.location.search).toBe('?lang=en')
-  const button = screen.getByRole('button', { name: 'Create account' })
+  const button = screen.getByRole('button', { name: '创建账户' })
   expect(button).toBeDisabled()
   await user.click(screen.getByRole('checkbox'))
   expect(button).toBeEnabled()
+})
+
+it('keeps Chinese registration and local navigation when the browser uses another language', async () => {
+  await renderSignUp()
+  expect(screen.getByRole('link', { name: '登录' })).toHaveAttribute(
+    'href',
+    '/sign-in'
+  )
+  expect(screen.getByRole('link', { name: '← 返回主页' })).toHaveAttribute(
+    'href',
+    '/'
+  )
+  expect(screen.getByRole('link', { name: /API 文档/ })).toHaveAttribute(
+    'href',
+    '/docs/zh-CN/'
+  )
+  expect(screen.getByRole('main').closest('[lang]')).toHaveAttribute(
+    'lang',
+    'zh-CN'
+  )
 })

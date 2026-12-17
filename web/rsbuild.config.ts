@@ -70,6 +70,34 @@ export default defineConfig(({ envMode }) => {
       host: '0.0.0.0',
       strictPort: false,
       proxy: devProxy,
+      // Mirror Go's public page routes in both dev and preview.
+      setup({ server }) {
+        server.middlewares.use((req, res, next) => {
+          const pathname = req.url?.split('?')[0]
+          switch (pathname) {
+            case '/':
+              req.url = '/landing/home.html'
+              break
+            case '/contact':
+            case '/contact/':
+              req.url = '/landing/contact.html'
+              break
+            case '/docs':
+            case '/docs/':
+              res.writeHead(302, { Location: '/docs/zh-CN/' })
+              res.end()
+              return
+            default:
+              if (
+                pathname?.startsWith('/docs/zh-CN/') &&
+                pathname.endsWith('/')
+              ) {
+                req.url = `${pathname}index.html`
+              }
+          }
+          next()
+        })
+      },
     },
     output: {
       // Production optimizations

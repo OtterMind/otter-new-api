@@ -48,7 +48,7 @@ async function renderAuthPage(page: typeof SignUp, status: SystemStatus) {
       <Toaster />
     </QueryClientProvider>
   )
-  await screen.findByRole('heading', { level: 2 })
+  await screen.findByRole('heading', { level: page === SignUp ? 1 : 2 })
 }
 
 afterEach(() => {
@@ -61,10 +61,10 @@ it('hides registration and email delivery when registration is closed', async ()
     email_verification: true,
     github_oauth: true,
   })
-  expect(screen.queryByRole('button', { name: 'Send code' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '发送验证码' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '创建账户' })).toBeNull()
   expect(screen.queryByRole('button', { name: /GitHub/ })).toBeNull()
-  expect(screen.getByRole('link', { name: 'Sign in' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '登录' })).toBeVisible()
 })
 
 it('keeps third-party registration available when password registration is closed', async () => {
@@ -74,15 +74,15 @@ it('keeps third-party registration available when password registration is close
     email_verification: true,
     github_oauth: true,
   })
-  expect(screen.queryByRole('button', { name: 'Send code' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Create account' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '发送验证码' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '创建账户' })).toBeNull()
   expect(screen.getByRole('button', { name: /GitHub/ })).toBeEnabled()
 })
 
 it('allows registration without sending mail when email verification is off', async () => {
   await renderAuthPage(SignUp, { email_verification: false })
-  expect(screen.queryByRole('button', { name: 'Send code' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: '发送验证码' })).toBeNull()
+  expect(screen.getByRole('button', { name: '创建账户' })).toBeEnabled()
 })
 
 it('does not offer a reset email on a direct visit when password login is off', async () => {
@@ -98,14 +98,12 @@ it('shows a conditional notice and cooldown for an accepted registration email r
   })
   await renderAuthPage(SignUp, { email_verification: true })
   await user.type(
-    screen.getByRole('textbox', { name: /email/i }),
+    screen.getByRole('textbox', { name: /电子邮件/ }),
     'user@example.org'
   )
-  await user.click(screen.getByRole('button', { name: 'Send code' }))
-  expect(await screen.findByRole('button', { name: /Resend/ })).toBeDisabled()
-  expect(
-    await screen.findByText(/If this email is available for registration/)
-  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '发送验证码' }))
+  expect(await screen.findByRole('button', { name: /重新发送/ })).toBeDisabled()
+  expect(await screen.findByText(/如果该邮箱可用于注册/)).toBeVisible()
 })
 
 it('lets existing users request a reset when registration and Turnstile are off', async () => {
@@ -170,7 +168,7 @@ it('waits for a pending Turnstile script after navigating to password recovery',
 })
 
 it.each([
-  { page: SignUp, name: 'Send code', path: '/api/verification' },
+  { page: SignUp, name: '发送验证码', path: '/api/verification' },
   {
     page: ForgotPassword,
     name: 'Send reset email',
@@ -199,7 +197,9 @@ it.each([
       turnstile_site_key: 'test-site',
     })
     await user.type(
-      screen.getByRole('textbox', { name: /email/i }),
+      screen.getByRole('textbox', {
+        name: page === SignUp ? /电子邮件/ : /email/i,
+      }),
       'user@example.org'
     )
     const send = screen.getByRole('button', { name })

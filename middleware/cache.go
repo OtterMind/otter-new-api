@@ -1,12 +1,15 @@
 package middleware
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 )
 
 func Cache() func(c *gin.Context) {
 	return func(c *gin.Context) {
-		if c.Request.RequestURI == "/" {
+		path := c.Request.URL.Path
+		if path == "/" || path == "/logo.png" || strings.HasPrefix(path, "/docs/") || strings.HasPrefix(path, "/landing/") {
 			c.Header("Cache-Control", "no-cache")
 		} else {
 			c.Header("Cache-Control", "max-age=604800") // one week

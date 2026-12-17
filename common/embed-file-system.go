@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/gin-contrib/static"
 )
@@ -16,10 +17,16 @@ type embedFileSystem struct {
 }
 
 func (e *embedFileSystem) Exists(prefix string, path string) bool {
-	_, err := e.Open(path)
+	// fs.FS rejects a trailing slash, while http.FileServer resolves it
+	// to index.html. Match that behavior without enabling directory listings.
+	if path != "/" && strings.HasSuffix(path, "/") {
+		path += "index.html"
+	}
+	file, err := e.Open(path)
 	if err != nil {
 		return false
 	}
+	_ = file.Close()
 	return true
 }
 

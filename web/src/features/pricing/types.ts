@@ -55,6 +55,8 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
+export type ModelDiscountSource = 'user' | 'group'
+
 export type PricingModel = {
   billing_plugin_variants?: BillingPluginVariant[]
   // Requests outside the plugin variants still pay the model-level price.
@@ -81,8 +83,10 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   group_ratio?: Record<string, number>
-  /** Per-user exclusive discount multiplier for this model when configured */
+  /** Effective model discount multiplier for this viewer when configured */
   user_model_discount?: number
+  /** Source of the effective model discount ("user" override or account "group") */
+  model_discount_source?: ModelDiscountSource
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
@@ -136,6 +140,7 @@ export type PricingData = {
   group_ratio: Record<string, number>
   usable_group: Record<string, { desc: string; ratio: number }>
   user_model_discounts?: Record<string, number>
+  model_discount_sources?: Record<string, ModelDiscountSource>
   supported_endpoint: Record<string, string>
   auto_groups: string[]
   model_order?: ModelOrder

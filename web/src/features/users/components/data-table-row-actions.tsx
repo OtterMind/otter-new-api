@@ -375,7 +375,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           key={user.id}
           open={discountsDialogOpen}
           onOpenChange={setDiscountsDialogOpen}
-          user={{ id: user.id, username: user.username }}
+          user={{ id: user.id, username: user.username, group: user.group }}
           onSuccess={triggerRefresh}
         />
       )}

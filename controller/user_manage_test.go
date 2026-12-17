@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -14,12 +15,21 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 
@@ -69,7 +79,7 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}, &model.UserModelDiscount{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.UserAccessToken{}, &model.UserModelDiscount{}, &model.GroupModelDiscountSet{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -814,4 +824,271 @@ func TestAdminUserModelDiscountEndpoints(t *testing.T) {
 			assert.Equal(t, map[string]float64{"VIP": 0, "vip": 0.8}, actual)
 		}
 	}
+}
+
+func TestGroupModelDiscountsStorageAdminPricingAndBilling(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Ability{}, &model.Channel{}, &model.Model{}, &model.Vendor{}))
+
+	savedGroupRatios := ratio_setting.GroupRatio2JSONString()
+	savedModelRatios := ratio_setting.ModelRatio2JSONString()
+	savedModelPrices := ratio_setting.ModelPrice2JSONString()
+	savedUsableGroups := setting.UserUsableGroups2JSONString()
+	quota := operation_setting.GetQuotaSetting()
+	previousMultiplier := quota.PreConsumeMultiplier
+	quota.PreConsumeMultiplier = 1
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(savedGroupRatios))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedModelRatios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedModelPrices))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(savedUsableGroups))
+		quota.PreConsumeMultiplier = previousMultiplier
+		model.InvalidatePricingCache()
+	})
+
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":2,"VIP":3,"svip":4}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP","VIP":"VIP Upper","svip":"SVIP"}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1,"claude-sonnet-4-5":1,"claude-opus-4":1,"gemini-2.5-flash":1,"unmatched-model":1}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"price-model":0.1}`))
+	callAdminGet := func(group string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", 9001)
+		c.Set("username", "operator-admin")
+		c.Set("role", common.RoleAdminUser)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/group/model_discounts?group="+url.QueryEscape(group), nil)
+		GetGroupModelDiscountsByAdmin(c)
+		return rec
+	}
+	callAdminPut := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", 9001)
+		c.Set("username", "operator-admin")
+		c.Set("role", common.RoleAdminUser)
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/group/model_discounts", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		UpdateGroupModelDiscountsByAdmin(c)
+		return rec
+	}
+	callAdminCounts := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", 9001)
+		c.Set("role", common.RoleAdminUser)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/group/model_discounts/counts", nil)
+		GetGroupModelDiscountCountsByAdmin(c)
+		return rec
+	}
+
+	// Saved groups must be editable before the first rule exists.
+	rec := callAdminGet("vip")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"success":true,"message":"","data":[]}`, rec.Body.String())
+
+	countsRec := callAdminCounts()
+	require.Equal(t, http.StatusOK, countsRec.Code)
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"default":0,"vip":0,"VIP":0,"svip":0}}`, countsRec.Body.String())
+
+	// Reject unknown group, auto group, and malformed or null payloads.
+	for _, badGroup := range []string{"", "auto", "nonexistent", " vip "} {
+		badRec := callAdminGet(badGroup)
+		assert.Contains(t, badRec.Body.String(), `"success":false`, "group=%q", badGroup)
+	}
+	for _, badBody := range []string{
+		`null`,
+		`[]`,
+		`{}`,
+		`{"group":"vip","items":[]} {}`,
+		`{"group":null,"items":[]}`,
+		`{"group":"auto","items":[{"model_name":"gpt-4o","discount":0.8}]}`,
+		`{"group":"missing-group","items":[{"model_name":"gpt-4o","discount":0.8}]}`,
+		`{"group":"vip"}`,
+		`{"group":"vip","items":null}`,
+		`{"group":"vip","items":[null]}`,
+		`{"group":"vip","items":[{"model_name":"gpt-4o"}]}`,
+		`{"group":"vip","items":[{"model_name":"gpt-4o","discount":null}]}`,
+	} {
+		badRec := callAdminPut(badBody)
+		assert.Contains(t, badRec.Body.String(), `"success":false`, "body=%s", badBody)
+	}
+
+	// Upsert rules for "vip" and distinct case-sensitive group "VIP".
+	now := common.GetTimestamp()
+	putVip := callAdminPut(fmt.Sprintf(`{"group":"vip","items":[
+		{"model_name":"gpt-4o","discount":0.5,"remark":"vip half"},
+		{"model_name":"claude-*","discount":0.8},
+		{"model_name":"claude-sonnet-*","discount":0.6},
+		{"model_name":"gemini-2.5-flash","discount":0},
+		{"model_name":"price-model","discount":0.75,"effective_from":%d,"effective_to":%d}
+	]}`, now-60, now+3600))
+	require.Equal(t, http.StatusOK, putVip.Code)
+	require.Contains(t, putVip.Body.String(), `"success":true`)
+	assert.NotContains(t, putVip.Body.String(), `"id":`)
+
+	putUpper := callAdminPut(`{"group":"VIP","items":[{"model_name":"gpt-4o","discount":1}]}`)
+	require.Equal(t, http.StatusOK, putUpper.Code)
+	require.Contains(t, putUpper.Body.String(), `"success":true`)
+
+	countsRec = callAdminCounts()
+	require.Equal(t, http.StatusOK, countsRec.Code)
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"default":0,"vip":5,"VIP":1,"svip":0}}`, countsRec.Body.String())
+
+	var auditLog model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ? AND user_id = ?", "group.model_discounts_update", 9001).Order("id DESC").First(&auditLog).Error)
+	assert.Contains(t, auditLog.Content, "VIP")
+
+	// Seed pricing catalog with multiple models and verify GET /api/pricing.
+	ch := model.Channel{Name: "pricing-ch", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Group: "default,vip,svip"}
+	require.NoError(t, db.Create(&ch).Error)
+	for _, m := range []string{"gpt-4o", "claude-sonnet-4-5", "claude-opus-4", "gemini-2.5-flash@thinking:on", "unmatched-model"} {
+		require.NoError(t, db.Create(&model.Ability{Group: "vip", Model: m, ChannelId: ch.Id, Enabled: true}).Error)
+	}
+	model.InvalidatePricingCache()
+	_ = model.GetPricing() // warm pricing cache before counting discount queries
+
+	vipUser := model.User{Username: "vip-pricing-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "vip", AffCode: "vip-pricing-aff"}
+	require.NoError(t, db.Create(&vipUser).Error)
+	_, err := model.ReplaceUserModelDiscounts(vipUser.Id, common.RoleCommonUser, []model.UserModelDiscountInput{
+		{ModelName: "gpt-4o", Discount: 1.0}, // explicit user 1 overrides group 0.5
+		{ModelName: "claude-opus-4", Discount: 0.2, EffectiveFrom: now - 3600, EffectiveTo: now - 60}, // expired -> falls back to group claude-*
+	})
+	require.NoError(t, err)
+
+	var groupQueryCount, userQueryCount int
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count_discount_queries", func(tx *gorm.DB) {
+		switch {
+		case strings.HasSuffix(tx.Statement.Table, "group_model_discount_sets"):
+			groupQueryCount++
+		case strings.HasSuffix(tx.Statement.Table, "user_model_discounts"):
+			userQueryCount++
+		}
+	}))
+	t.Cleanup(func() {
+		_ = db.Callback().Query().Remove("test:count_discount_queries")
+	})
+
+	// Authenticated pricing query performs direct DB lookup once (not per model).
+	pricingRec := httptest.NewRecorder()
+	pc, _ := gin.CreateTestContext(pricingRec)
+	pc.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+	pc.Set("id", vipUser.Id)
+	common.SetContextKey(pc, constant.ContextKeyUserGroup, "vip")
+	GetPricing(pc)
+	require.Equal(t, http.StatusOK, pricingRec.Code)
+	assert.Equal(t, 1, userQueryCount, "pricing must query user discounts once per request")
+	assert.Equal(t, 1, groupQueryCount, "pricing must query group discounts once per request")
+
+	var pricingBody struct {
+		Success              bool               `json:"success"`
+		GroupRatio           map[string]float64 `json:"group_ratio"`
+		UserModelDiscounts   map[string]float64 `json:"user_model_discounts"`
+		ModelDiscountSources map[string]string  `json:"model_discount_sources"`
+	}
+	require.NoError(t, common.Unmarshal(pricingRec.Body.Bytes(), &pricingBody))
+	require.True(t, pricingBody.Success)
+	assert.Equal(t, 2.0, pricingBody.GroupRatio["vip"], "group_ratio must remain unmodified")
+	assert.Equal(t, map[string]float64{
+		"gpt-4o":                       1.0,
+		"claude-sonnet-4-5":            0.6,
+		"claude-opus-4":                0.8,
+		"gemini-2.5-flash@thinking:on": 0.0,
+	}, pricingBody.UserModelDiscounts)
+	assert.Equal(t, map[string]string{
+		"gpt-4o":                       hosttypes.ModelDiscountSourceUser,
+		"claude-sonnet-4-5":            hosttypes.ModelDiscountSourceGroup,
+		"claude-opus-4":                hosttypes.ModelDiscountSourceGroup,
+		"gemini-2.5-flash@thinking:on": hosttypes.ModelDiscountSourceGroup,
+	}, pricingBody.ModelDiscountSources)
+
+	// Billing uses account user.group (not token/route UsingGroup) and caches both
+	// hits and misses once per logical request across retries/repricing.
+	userQueryCount, groupQueryCount = 0, 0
+	relayRec := httptest.NewRecorder()
+	rc, _ := gin.CreateTestContext(relayRec)
+	rc.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	hitInfo := &relaycommon.RelayInfo{
+		UserId:          vipUser.Id,
+		UserGroup:       "vip",
+		TokenGroup:      "svip",
+		UsingGroup:      "svip", // group ratio 4, but group discount still comes from user.group "vip"
+		OriginModelName: "claude-sonnet-4-5",
+	}
+	price1, err := helper.ModelPriceHelper(rc, hitInfo, 1000, &relaytypes.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.Equal(t, 2400, price1.QuotaToPreConsume) // 1000 * 1 * 4 * 0.6
+	assert.Equal(t, 4.0, price1.GroupRatioInfo.GroupRatio)
+	assert.True(t, price1.HasUserModelDiscount)
+	assert.InDelta(t, 0.6, price1.UserModelDiscount, 1e-9)
+	assert.Equal(t, hosttypes.ModelDiscountSourceGroup, price1.ModelDiscountSource)
+	assert.Equal(t, "vip", price1.DiscountGroup)
+	assert.Equal(t, 1, userQueryCount)
+	assert.Equal(t, 1, groupQueryCount)
+
+	// Mutate DB rules before simulating a retry / per-call reprice on the same RelayInfo.
+	require.Contains(t, callAdminPut(`{"group":"vip","items":[{"model_name":"claude-sonnet-*","discount":0.1}]}`).Body.String(), `"success":true`)
+	price2, err := helper.ModelPriceHelperPerCall(rc, hitInfo)
+	require.NoError(t, err)
+	assert.True(t, price2.HasUserModelDiscount)
+	assert.InDelta(t, 0.6, price2.UserModelDiscount, 1e-9, "retry/reprice must reuse cached discount")
+	assert.Equal(t, hosttypes.ModelDiscountSourceGroup, price2.ModelDiscountSource)
+	assert.Equal(t, "vip", price2.DiscountGroup)
+	assert.Equal(t, 1, userQueryCount, "retry must not re-query user discounts")
+	assert.Equal(t, 1, groupQueryCount, "retry must not re-query group discounts")
+
+	// Misses are also cached per logical request across retries.
+	userQueryCount, groupQueryCount = 0, 0
+	missInfo := &relaycommon.RelayInfo{
+		UserId:          vipUser.Id,
+		UserGroup:       "vip",
+		UsingGroup:      "vip",
+		OriginModelName: "unmatched-model",
+	}
+	missPrice1, err := helper.ModelPriceHelper(rc, missInfo, 1000, &relaytypes.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.False(t, missPrice1.HasUserModelDiscount)
+	assert.Empty(t, missPrice1.ModelDiscountSource)
+	assert.Empty(t, missPrice1.DiscountGroup)
+	require.NotNil(t, missInfo.ModelDiscount)
+	assert.Equal(t, 1, userQueryCount)
+	assert.Equal(t, 1, groupQueryCount)
+
+	// Adding a matching rule in DB must not affect the already-resolved miss on retry.
+	require.Contains(t, callAdminPut(`{"group":"vip","items":[{"model_name":"unmatched-model","discount":0.2}]}`).Body.String(), `"success":true`)
+	missPrice2, err := helper.ModelPriceHelper(rc, missInfo, 1000, &relaytypes.TokenCountMeta{})
+	require.NoError(t, err)
+	assert.False(t, missPrice2.HasUserModelDiscount)
+	assert.Equal(t, 1, userQueryCount)
+	assert.Equal(t, 1, groupQueryCount)
+
+	// Clearing the rules keeps the group available for editing.
+	clearRec := callAdminPut(`{"group":"vip","items":[]}`)
+	require.Equal(t, http.StatusOK, clearRec.Code)
+	assert.JSONEq(t, `{"success":true,"message":"","data":[]}`, clearRec.Body.String())
+	countsRec = callAdminCounts()
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"default":0,"vip":0,"VIP":1,"svip":0}}`, countsRec.Body.String())
+
+	// Corrupted stored rules_json fails closed on read and returns 503 on relay billing.
+	require.NoError(t, db.Model(&model.GroupModelDiscountSet{}).Where("group_name = ?", "VIP").Update("rules_json", `[{"model_name":"gpt-4o","discount":1.5}]`).Error)
+	assert.Contains(t, callAdminGet("VIP").Body.String(), `"success":false`)
+	assert.Contains(t, callAdminCounts().Body.String(), `"success":false`)
+
+	corruptInfo := &relaycommon.RelayInfo{
+		UserId:          vipUser.Id,
+		UserGroup:       "VIP",
+		UsingGroup:      "VIP",
+		OriginModelName: "unmatched-model",
+		Request:         &dto.GeneralOpenAIRequest{Model: "unmatched-model"},
+	}
+	billingErr := relay.PrepareRequestBilling(rc, corruptInfo)
+	require.NotNil(t, billingErr)
+	assert.Equal(t, http.StatusServiceUnavailable, billingErr.StatusCode)
+
+	_, perCallErr := helper.ModelPriceHelperPerCall(rc, &relaycommon.RelayInfo{
+		UserId:          vipUser.Id,
+		UserGroup:       "VIP",
+		UsingGroup:      "VIP",
+		OriginModelName: "price-model",
+	})
+	require.ErrorIs(t, perCallErr, helper.ErrModelDiscountUnavailable)
 }

@@ -58,32 +58,45 @@ func GetPricing(c *gin.Context) {
 	}
 
 	userModelDiscounts := make(map[string]float64)
+	modelDiscountSources := make(map[string]string)
 	if userId := c.GetInt("id"); userId > 0 {
-		rawDiscounts, err := model.GetUserModelDiscountMap(userId)
+		now := common.GetTimestamp()
+		userDiscounts, err := model.GetUserModelDiscountMapAt(userId, now)
 		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
-		if len(rawDiscounts) > 0 {
+		var groupDiscounts map[string]float64
+		if userGroup != "" {
+			groupDiscounts, err = model.GetGroupModelDiscountMapAt(userGroup, now)
+			if err != nil {
+				common.ApiError(c, err)
+				return
+			}
+		}
+		if len(userDiscounts) > 0 || len(groupDiscounts) > 0 {
 			for _, item := range pricing {
-				if discount, _, ok := model.MatchUserModelDiscount(rawDiscounts, item.ModelName, helper.ResolveBillingModelName(item.ModelName)); ok {
-					userModelDiscounts[item.ModelName] = discount
+				resolved := model.MatchEffectiveModelDiscount(userDiscounts, groupDiscounts, userGroup, item.ModelName, helper.ResolveBillingModelName(item.ModelName))
+				if resolved.Matched {
+					userModelDiscounts[item.ModelName] = resolved.Discount
+					modelDiscountSources[item.ModelName] = resolved.Source
 				}
 			}
 		}
 	}
 
 	c.JSON(200, gin.H{
-		"success":              true,
-		"data":                 pricing,
-		"vendors":              model.GetVendors(),
-		"group_ratio":          groupRatio,
-		"usable_group":         usableGroup,
-		"user_model_discounts": userModelDiscounts,
-		"supported_endpoint":   model.GetSupportedEndpointMap(),
-		"auto_groups":          service.GetUserAutoGroup(userGroup),
-		"model_order":          service.BuildModelSquareOrder(pricing),
-		"pricing_version":      "a42d372ccf0b5dd13ecf71203521f9d2",
+		"success":                true,
+		"data":                   pricing,
+		"vendors":                model.GetVendors(),
+		"group_ratio":            groupRatio,
+		"usable_group":           usableGroup,
+		"user_model_discounts":   userModelDiscounts,
+		"model_discount_sources": modelDiscountSources,
+		"supported_endpoint":     model.GetSupportedEndpointMap(),
+		"auto_groups":            service.GetUserAutoGroup(userGroup),
+		"model_order":            service.BuildModelSquareOrder(pricing),
+		"pricing_version":        "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
 }
 

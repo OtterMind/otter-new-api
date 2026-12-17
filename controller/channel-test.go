@@ -341,10 +341,14 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 
 	priceData, err := helper.ModelPriceHelper(c, info, 0, request.GetTokenCountMeta())
 	if err != nil {
+		statusCode := http.StatusBadRequest
+		if errors.Is(err, helper.ErrModelDiscountUnavailable) {
+			statusCode = http.StatusServiceUnavailable
+		}
 		return testResult{
 			context:     c,
 			localErr:    err,
-			newAPIError: types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest)),
+			newAPIError: types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(statusCode)),
 		}
 	}
 

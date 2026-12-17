@@ -285,6 +285,8 @@ export interface LogOtherData {
   group_ratio?: number
   user_group_ratio?: number
   user_model_discount?: number
+  model_discount_source?: 'user' | 'group' | string
+  discount_group?: string
   cache_ratio?: number
   cache_creation_ratio?: number
   cache_creation_ratio_5m?: number

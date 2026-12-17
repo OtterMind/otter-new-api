@@ -64,6 +64,33 @@ function renderDialog(onOpenChange = vi.fn(), onSuccess = vi.fn()) {
 }
 
 describe('UserModelDiscountsDialog', () => {
+  it('suggests only enabled models, sorted and without duplicates', async () => {
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+      if (url === '/api/models') {
+        return { data: { success: true, data: { 1: ['BLOOMZ-7B'] } } }
+      }
+      if (url === '/api/channel/models_enabled') {
+        return {
+          data: { success: true, data: ['gpt-4o', 'claude-3-5', 'gpt-4o', ''] },
+        }
+      }
+      return { data: { success: true, data: [] } }
+    })
+
+    renderDialog()
+    const input = screen.getByPlaceholderText<HTMLInputElement>(
+      'e.g. gpt-4o or claude-*'
+    )
+    await waitFor(() => {
+      const models = Array.from(
+        input.list?.options ?? [],
+        (option) => option.value
+      )
+      expect(models).toEqual(['claude-3-5', 'gpt-4o'])
+    })
+    expect(get).not.toHaveBeenCalledWith('/api/models')
+  })
+
   it('blocks replacement after a failed load until retry succeeds', async () => {
     const user = userEvent.setup()
     const put = vi.spyOn(api, 'put')
@@ -101,10 +128,8 @@ describe('UserModelDiscountsDialog', () => {
           },
         }
       }
-      if (url === '/api/models') {
-        return {
-          data: { success: true, data: { 1: ['gpt-4o', 'claude-3-5'] } },
-        }
+      if (url === '/api/channel/models_enabled') {
+        throw new Error('Channel read permission denied')
       }
       return { data: { success: true, data: [] } }
     })

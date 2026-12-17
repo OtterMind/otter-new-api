@@ -192,14 +192,20 @@ func TestModelDiscountRoutesRequireAdminSession(t *testing.T) {
 	require.NoError(t, err)
 	raw := model.AccessTokenPrefix + suffix
 	token := model.UserAccessToken{Name: "review", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
-	require.NoError(t, token.SetScopes([]string{"user:read", "user:write", "billing:read", "billing:write"}))
+	require.NoError(t, token.SetScopes([]string{"user:read", "user:write", "billing:read", "billing:write", "group:read", "group:write"}))
 	require.NoError(t, model.CreateUserAccessToken(admin.Id, &token, service.AccessTokenMaxPerUser))
-	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		req := httptest.NewRequest(method, "/api/user/123/model_discounts", nil)
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/user/123/model_discounts"},
+		{http.MethodPut, "/api/user/123/model_discounts"},
+		{http.MethodGet, "/api/group/model_discounts?group=default"},
+		{http.MethodPut, "/api/group/model_discounts"},
+		{http.MethodGet, "/api/group/model_discounts/counts"},
+	} {
+		req := httptest.NewRequest(route.method, route.path, nil)
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
-		req = httptest.NewRequest(method, "/api/user/123/model_discounts", nil)
+		req = httptest.NewRequest(route.method, route.path, nil)
 		req.Header.Set("Authorization", "Bearer "+raw)
 		rec = httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)

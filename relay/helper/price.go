@@ -62,17 +62,56 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 	return groupRatioInfo
 }
 
-// ResolveUserModelDiscount resolves the per-user, per-model discount multiplier
+// ErrModelDiscountUnavailable is returned when model discount rules cannot be
+// loaded or parsed from storage, so callers fail closed with HTTP 503.
+var ErrModelDiscountUnavailable = errors.New("model pricing unavailable")
+
+// ResolveModelDiscount resolves the effective model discount (user override >
+// group > 1) once per logical request and caches hits and misses on info across
+// retries and task repricing.
+func ResolveModelDiscount(info *relaycommon.RelayInfo) (hosttypes.ResolvedModelDiscount, error) {
+	if info == nil || info.UserId <= 0 {
+		return hosttypes.ResolvedModelDiscount{Discount: 1.0}, nil
+	}
+	if info.ModelDiscount != nil {
+		return *info.ModelDiscount, nil
+	}
+
+	billingModel := info.GetBillingModelName()
+	if info.BillingModelName == "" && info.OriginModelName != "" {
+		if resolved := ResolveBillingModelName(info.OriginModelName); resolved != "" {
+			billingModel = resolved
+		}
+	}
+
+	now := common.GetTimestamp()
+	userDiscounts, err := model.GetUserModelDiscountMapAt(info.UserId, now)
+	if err != nil {
+		common.SysError(common.LogText("failed to load user model discounts (userId=%d): %s", info.UserId, err.Error()))
+		return hosttypes.ResolvedModelDiscount{}, ErrModelDiscountUnavailable
+	}
+	resolved := model.MatchEffectiveModelDiscount(userDiscounts, nil, info.UserGroup, info.OriginModelName, billingModel)
+	if !resolved.Matched {
+		groupDiscounts, err := model.GetGroupModelDiscountMapAt(info.UserGroup, now)
+		if err != nil {
+			common.SysError(common.LogText("failed to load group model discounts (group=%s): %s", info.UserGroup, err.Error()))
+			return hosttypes.ResolvedModelDiscount{}, ErrModelDiscountUnavailable
+		}
+		resolved = model.MatchEffectiveModelDiscount(nil, groupDiscounts, info.UserGroup, info.OriginModelName, billingModel)
+	}
+	info.ModelDiscount = &resolved
+	return resolved, nil
+}
+
+// ResolveUserModelDiscount resolves the effective model discount multiplier
 // for the request in info. Exact OriginModelName takes precedence over
 // BillingModelName, followed by longest prefix wildcard.
 func ResolveUserModelDiscount(info *relaycommon.RelayInfo) (float64, bool, error) {
-	discounts, err := model.GetUserModelDiscountMap(info.UserId)
+	resolved, err := ResolveModelDiscount(info)
 	if err != nil {
-		common.SysError(common.LogText("failed to load user model discounts (userId=%d): %s", info.UserId, err.Error()))
-		return 0, false, errors.New("model pricing unavailable")
+		return 0, false, err
 	}
-	discount, _, ok := model.MatchUserModelDiscount(discounts, info.OriginModelName, info.GetBillingModelName())
-	return discount, ok, nil
+	return resolved.Discount, resolved.Matched, nil
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
@@ -85,15 +124,15 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	modelPrice, usePrice := ratio_setting.GetModelPrice(billingModelName, false)
 
 	groupRatioInfo := HandleGroupRatio(c, info)
-	userModelDiscount, hasUserModelDiscount, err := ResolveUserModelDiscount(info)
+	resolvedDiscount, err := ResolveModelDiscount(info)
 	if err != nil {
 		return hosttypes.PriceData{}, err
 	}
-	effectiveGroupRatio := groupRatioInfo.GroupRatio * userModelDiscount
+	effectiveGroupRatio := groupRatioInfo.GroupRatio * resolvedDiscount.Discount
 
 	// Check if this model uses tiered_expr billing
 	if billing_setting.GetBillingMode(billingModelName) == billing_setting.BillingModeTieredExpr {
-		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo, userModelDiscount, hasUserModelDiscount)
+		return modelPriceHelperTiered(c, info, billingModelName, promptTokens, groupRatioInfo, resolvedDiscount)
 	}
 
 	var preConsumedQuota int
@@ -179,8 +218,10 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		ModelRatio:            modelRatio,
 		CompletionRatio:       completionRatio,
 		GroupRatioInfo:        groupRatioInfo,
-		UserModelDiscount:     userModelDiscount,
-		HasUserModelDiscount:  hasUserModelDiscount,
+		UserModelDiscount:     resolvedDiscount.Discount,
+		HasUserModelDiscount:  resolvedDiscount.Matched,
+		ModelDiscountSource:   resolvedDiscount.Source,
+		DiscountGroup:         resolvedDiscount.DiscountGroup,
 		UsePrice:              usePrice,
 		CacheRatio:            cacheRatio,
 		ImageRatio:            imageRatio,
@@ -232,11 +273,11 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hosttypes.PriceData, error) {
 	groupRatioInfo := HandleGroupRatio(c, info)
-	userModelDiscount, hasUserModelDiscount, err := ResolveUserModelDiscount(info)
+	resolvedDiscount, err := ResolveModelDiscount(info)
 	if err != nil {
 		return hosttypes.PriceData{}, err
 	}
-	effectiveGroupRatio := groupRatioInfo.GroupRatio * userModelDiscount
+	effectiveGroupRatio := groupRatioInfo.GroupRatio * resolvedDiscount.Discount
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
 	usePrice := success
@@ -299,8 +340,10 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 		UsePrice:             usePrice,
 		Quota:                quota,
 		GroupRatioInfo:       groupRatioInfo,
-		UserModelDiscount:    userModelDiscount,
-		HasUserModelDiscount: hasUserModelDiscount,
+		UserModelDiscount:    resolvedDiscount.Discount,
+		HasUserModelDiscount: resolvedDiscount.Matched,
+		ModelDiscountSource:  resolvedDiscount.Source,
+		DiscountGroup:        resolvedDiscount.DiscountGroup,
 	}
 	return priceData, nil
 }
@@ -369,7 +412,7 @@ func ResolveBillingModelName(origin string) string {
 	return matched
 }
 
-func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo, userModelDiscount float64, hasUserModelDiscount bool) (hosttypes.PriceData, error) {
+func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billingModelName string, promptTokens int, groupRatioInfo hosttypes.GroupRatioInfo, resolvedDiscount hosttypes.ResolvedModelDiscount) (hosttypes.PriceData, error) {
 	exprStr, ok := billing_setting.GetBillingExpr(billingModelName)
 	if !ok {
 		return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", billingModelName)
@@ -437,7 +480,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	if trace.BillingUnit != billingexpr.BillingUnitRequest {
 		quotaBeforeGroup *= preConsumeMultiplier
 	}
-	effectiveGroupRatio := groupRatioInfo.GroupRatio * userModelDiscount
+	effectiveGroupRatio := groupRatioInfo.GroupRatio * resolvedDiscount.Discount
 	preConsumedQuota, err := billingexpr.QuotaRoundStrict(quotaBeforeGroup * effectiveGroupRatio)
 	if err != nil {
 		return hosttypes.PriceData{}, err
@@ -452,8 +495,8 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	}
 
 	var snapshotDiscount *float64
-	if hasUserModelDiscount {
-		d := userModelDiscount
+	if resolvedDiscount.Matched {
+		d := resolvedDiscount.Discount
 		snapshotDiscount = &d
 	}
 	snapshot := &billingexpr.BillingSnapshot{
@@ -481,12 +524,14 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	priceData := hosttypes.PriceData{
 		FreeModel:            freeModel,
 		GroupRatioInfo:       groupRatioInfo,
-		UserModelDiscount:    userModelDiscount,
-		HasUserModelDiscount: hasUserModelDiscount,
+		UserModelDiscount:    resolvedDiscount.Discount,
+		HasUserModelDiscount: resolvedDiscount.Matched,
+		ModelDiscountSource:  resolvedDiscount.Source,
+		DiscountGroup:        resolvedDiscount.DiscountGroup,
 		QuotaToPreConsume:    preConsumedQuota,
 	}
 
-	logger.LogDebug(c, "model_price_helper_tiered result: model=%s preConsume=%d quotaBeforeGroup=%.2f groupRatio=%.2f userDiscount=%.4f tier=%s", billingModelName, preConsumedQuota, quotaBeforeGroup, groupRatioInfo.GroupRatio, userModelDiscount, trace.MatchedTier)
+	logger.LogDebug(c, "model_price_helper_tiered result: model=%s preConsume=%d quotaBeforeGroup=%.2f groupRatio=%.2f userDiscount=%.4f tier=%s", billingModelName, preConsumedQuota, quotaBeforeGroup, groupRatioInfo.GroupRatio, resolvedDiscount.Discount, trace.MatchedTier)
 
 	info.PriceData = priceData
 	return priceData, nil

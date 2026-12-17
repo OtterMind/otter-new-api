@@ -15,6 +15,7 @@ import (
 
 const (
 	MaxUserModelDiscount     = 100.0
+	MaxGroupModelDiscount    = 1.0
 	UserModelNameMaxLength   = 255
 	UserModelRemarkMaxLength = 255
 )
@@ -55,10 +56,14 @@ type UserModelDiscountInput struct {
 	Remark        string  `json:"remark,omitempty"`
 }
 
+func isValidModelDiscount(discount, maxDiscount float64) bool {
+	return !math.IsNaN(discount) && !math.IsInf(discount, 0) && discount >= 0 && discount <= maxDiscount
+}
+
 // IsValidUserModelDiscount reports whether discount is a finite value within
 // [0, MaxUserModelDiscount].
 func IsValidUserModelDiscount(discount float64) bool {
-	return !math.IsNaN(discount) && !math.IsInf(discount, 0) && discount >= 0 && discount <= MaxUserModelDiscount
+	return isValidModelDiscount(discount, MaxUserModelDiscount)
 }
 
 // IsUserModelDiscountActiveAt reports whether a [effectiveFrom, effectiveTo)
@@ -73,9 +78,7 @@ func IsUserModelDiscountActiveAt(effectiveFrom, effectiveTo, now int64) bool {
 	return true
 }
 
-// NormalizeAndValidateUserModelDiscounts validates a full list of discount
-// items for one user, returning normalized copies without duplicate model keys.
-func NormalizeAndValidateUserModelDiscounts(items []UserModelDiscountInput) ([]UserModelDiscountInput, error) {
+func normalizeAndValidateModelDiscounts(items []UserModelDiscountInput, maxDiscount float64) ([]UserModelDiscountInput, error) {
 	if len(items) == 0 {
 		return []UserModelDiscountInput{}, nil
 	}
@@ -94,10 +97,10 @@ func NormalizeAndValidateUserModelDiscounts(items []UserModelDiscountInput) ([]U
 				return nil, common.NewMessage("Wildcard '*' is only allowed at the end of model name: {{model}}", map[string]any{"model": modelName})
 			}
 		}
-		if !IsValidUserModelDiscount(item.Discount) {
+		if !isValidModelDiscount(item.Discount, maxDiscount) {
 			return nil, common.NewMessage("Discount for model {{model}} must be between 0 and {{max}}", map[string]any{
 				"model": modelName,
-				"max":   MaxUserModelDiscount,
+				"max":   maxDiscount,
 			})
 		}
 		// The admin form accepts Unix seconds through the end of year 9999.
@@ -133,11 +136,13 @@ func NormalizeAndValidateUserModelDiscounts(items []UserModelDiscountInput) ([]U
 	return normalized, nil
 }
 
-// MatchUserModelDiscount resolves a user's model discount map against ordered
-// candidate model names (typically OriginModelName, then BillingModelName).
-// Exact matches across all candidates take precedence over prefix wildcards;
-// among wildcard rules (ending with "*"), the longest matching prefix wins.
-func MatchUserModelDiscount(discounts map[string]float64, candidates ...string) (float64, string, bool) {
+// NormalizeAndValidateUserModelDiscounts validates a full list of discount
+// items for one user, returning normalized copies without duplicate model keys.
+func NormalizeAndValidateUserModelDiscounts(items []UserModelDiscountInput) ([]UserModelDiscountInput, error) {
+	return normalizeAndValidateModelDiscounts(items, MaxUserModelDiscount)
+}
+
+func matchModelDiscount(discounts map[string]float64, maxDiscount float64, candidates ...string) (float64, string, bool) {
 	if len(discounts) == 0 || len(candidates) == 0 {
 		return 1.0, "", false
 	}
@@ -147,7 +152,7 @@ func MatchUserModelDiscount(discounts map[string]float64, candidates ...string) 
 		if name == "" {
 			continue
 		}
-		if discount, ok := discounts[name]; ok && IsValidUserModelDiscount(discount) {
+		if discount, ok := discounts[name]; ok && isValidModelDiscount(discount, maxDiscount) {
 			return discount, name, true
 		}
 	}
@@ -158,7 +163,7 @@ func MatchUserModelDiscount(discounts map[string]float64, candidates ...string) 
 	bestDiscount := 1.0
 	bestPattern := ""
 	for pattern, discount := range discounts {
-		if !strings.HasSuffix(pattern, "*") || !IsValidUserModelDiscount(discount) {
+		if !strings.HasSuffix(pattern, "*") || !isValidModelDiscount(discount, maxDiscount) {
 			continue
 		}
 		prefix := strings.TrimSuffix(pattern, "*")
@@ -183,6 +188,14 @@ func MatchUserModelDiscount(discounts map[string]float64, candidates ...string) 
 		return bestDiscount, bestPattern, true
 	}
 	return 1.0, "", false
+}
+
+// MatchUserModelDiscount resolves a user's model discount map against ordered
+// candidate model names (typically OriginModelName, then BillingModelName).
+// Exact matches across all candidates take precedence over prefix wildcards;
+// among wildcard rules (ending with "*"), the longest matching prefix wins.
+func MatchUserModelDiscount(discounts map[string]float64, candidates ...string) (float64, string, bool) {
+	return matchModelDiscount(discounts, MaxUserModelDiscount, candidates...)
 }
 
 // GetUserModelDiscounts lists all configured model discounts for a user directly from DB.

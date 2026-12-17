@@ -38,7 +38,10 @@ import {
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isTokenBasedModel } from '../lib/model-helpers'
+import {
+  getModelDiscountBadgeLabel,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
@@ -270,21 +273,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     )
   }
 
-  const userModelDiscount = props.model.user_model_discount
-  let userDiscountBadgeLabel: string | null = null
-  if (
-    typeof userModelDiscount === 'number' &&
-    Number.isFinite(userModelDiscount) &&
-    userModelDiscount >= 0
-  ) {
-    if (userModelDiscount === 0) {
-      userDiscountBadgeLabel = t('Exclusive Free')
-    } else {
-      userDiscountBadgeLabel = t('Exclusive {{discount}}x', {
-        discount: String(userModelDiscount),
-      })
-    }
-  }
+  const userDiscountBadgeLabel = getModelDiscountBadgeLabel(props.model, t)
 
   return (
     <Card className='hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors'>

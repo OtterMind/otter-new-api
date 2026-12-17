@@ -378,6 +378,7 @@ func migrateDB() error {
 		&AuthzRole{},
 		&UserAccessToken{},
 		&UserModelDiscount{},
+		&GroupModelDiscountSet{},
 	)
 	if err != nil {
 		return err

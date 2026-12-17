@@ -376,6 +376,9 @@ func SetApiRouter(router *gin.Engine) {
 		groupRoute.Use(middleware.AdminAuth())
 		{
 			groupRoute.GET("/", controller.GetGroups)
+			groupRoute.GET("/model_discounts", controller.GetGroupModelDiscountsByAdmin)
+			groupRoute.PUT("/model_discounts", controller.UpdateGroupModelDiscountsByAdmin)
+			groupRoute.GET("/model_discounts/counts", controller.GetGroupModelDiscountCountsByAdmin)
 		}
 
 		prefillGroupRoute := apiRouter.Group("/prefill_group")

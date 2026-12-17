@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { getCurrencyLabel } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -30,7 +31,10 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { isTokenBasedModel } from '../lib/model-helpers'
+import {
+  getModelDiscountBadgeLabel,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
@@ -231,6 +235,7 @@ export function ModelPriceCell(props: {
       caption = `${currencyLabel} / ${t('request')}`
     }
   }
+  const discountBadgeLabel = getModelDiscountBadgeLabel(props.model, t)
   return (
     <span className='block w-full max-w-full min-w-0 space-y-1.5'>
       <span
@@ -256,11 +261,21 @@ export function ModelPriceCell(props: {
           </span>
         ))}
       </span>
-      <span
-        className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
-        title={caption}
-      >
-        {caption}
+      <span className='flex flex-wrap items-center gap-1.5'>
+        <span
+          className='text-muted-foreground min-w-0 text-xs font-normal break-words whitespace-normal sm:truncate'
+          title={caption}
+        >
+          {caption}
+        </span>
+        {discountBadgeLabel && (
+          <Badge
+            variant='secondary'
+            className='h-5 shrink-0 px-1.5 text-[11px]'
+          >
+            {discountBadgeLabel}
+          </Badge>
+        )}
       </span>
     </span>
   )

@@ -178,6 +178,9 @@ type RelayInfo struct {
 	requestPluginIngressRecord int
 
 	PriceData hosttypes.PriceData
+	// ModelDiscount caches the resolved user/group model discount (including
+	// misses) once per logical request across retries and task repricing.
+	ModelDiscount *hosttypes.ResolvedModelDiscount `json:"-"`
 
 	// QuotaClamp is set (non-nil) when a quota conversion saturated at the
 	// supported single-request bound (or NaN fallback) while computing this request's charge.

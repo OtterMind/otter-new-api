@@ -218,26 +218,39 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			model.InvalidatePricingCache()
 			t.Cleanup(model.InvalidatePricingCache)
 
-			require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}))
+			require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}, &model.GroupModelDiscountSet{}))
 			require.NoError(t, db.Create(&[]model.UserModelDiscount{
 				{UserId: 42, ModelName: "sh*", Discount: 0},
 				{UserId: 42, ModelName: "private-only", Discount: 0.4},
 			}).Error)
+			_, err := model.ReplaceGroupModelDiscounts("default", []model.UserModelDiscountInput{
+				{ModelName: "shared", Discount: 0.75},
+				{ModelName: "private-only", Discount: 0.25},
+			})
+			require.NoError(t, err)
 			for _, id := range []int{42, 0, 43} {
 				recorder := httptest.NewRecorder()
 				ctx, _ := gin.CreateTestContext(recorder)
 				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
 				ctx.Set("id", id)
+				common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 				GetPricing(ctx)
 				var response struct {
 					Success   bool               `json:"success"`
 					Discounts map[string]float64 `json:"user_model_discounts"`
+					Sources   map[string]string  `json:"model_discount_sources"`
 				}
 				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 				require.True(t, response.Success)
-				if id == 42 {
+				switch id {
+				case 42:
 					assert.Equal(t, map[string]float64{"shared": 0}, response.Discounts)
-				} else {
+					assert.Equal(t, map[string]string{"shared": "user"}, response.Sources)
+				case 43:
+					assert.Equal(t, map[string]float64{"shared": 0.75}, response.Discounts)
+					assert.Equal(t, map[string]string{"shared": "group"}, response.Sources)
+				default:
+					assert.Empty(t, response.Sources)
 					assert.Empty(t, response.Discounts)
 				}
 			}

@@ -51,7 +51,7 @@ export function getConfiguredGroupRatio(
 }
 
 /**
- * Read a model's per-user discount multiplier while preserving valid zero discounts.
+ * Read a model's effective discount multiplier while preserving valid zero discounts.
  */
 export function getUserModelDiscount(model: PricingModel): number {
   const discount = model.user_model_discount
@@ -60,6 +60,30 @@ export function getUserModelDiscount(model: PricingModel): number {
     discount >= 0
     ? discount
     : 1
+}
+
+/**
+ * Format the discount source badge label for a model when an effective
+ * user or group discount is configured.
+ */
+export function getModelDiscountBadgeLabel(
+  model: Pick<PricingModel, 'user_model_discount' | 'model_discount_source'>,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string | null {
+  const discount = model.user_model_discount
+  if (
+    typeof discount !== 'number' ||
+    !Number.isFinite(discount) ||
+    discount < 0
+  ) {
+    return null
+  }
+  if (model.model_discount_source === 'group') {
+    if (discount === 0) return t('Group Free')
+    return t('Group {{discount}}x', { discount: String(discount) })
+  }
+  if (discount === 0) return t('Exclusive Free')
+  return t('Exclusive {{discount}}x', { discount: String(discount) })
 }
 
 /**

@@ -198,6 +198,9 @@ type TaskBillingContext struct {
 	OriginModelName   string                       `json:"origin_model_name,omitempty"` // 模型名称，必须为OriginModelName
 	PerCallBilling    bool                         `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
 	TieredSnapshot    *billingexpr.BillingSnapshot `json:"tiered_snapshot,omitempty"`
+
+	ModelDiscountSource string `json:"model_discount_source,omitempty"`
+	DiscountGroup       string `json:"discount_group,omitempty"`
 }
 
 func (bc *TaskBillingContext) EffectiveUserModelDiscount() float64 {

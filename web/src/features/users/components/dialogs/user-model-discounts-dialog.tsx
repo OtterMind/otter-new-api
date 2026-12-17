@@ -28,6 +28,7 @@ import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -35,114 +36,67 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import {
   getDiscountModelSuggestions,
+  getGroupModelDiscounts,
+  getGroups,
   getUserModelDiscounts,
+  updateGroupModelDiscounts,
   updateUserModelDiscounts,
 } from '../../api'
-import type { UserModelDiscountInput } from '../../types'
+import type {
+  GroupModelDiscount,
+  UserModelDiscount,
+  UserModelDiscountInput,
+} from '../../types'
+import {
+  type DiscountDraftRow,
+  createRowId,
+  formatDiscountBadge,
+  formatScheduleBadge,
+  dateTimeLocalToUnix,
+  unixToDateTimeLocal,
+} from './discount-fields'
+import { InheritedGroupDiscountsSection } from './inherited-group-discounts'
 
-const MAX_DISCOUNT = 100
+const MAX_USER_DISCOUNT = 100
+const MAX_GROUP_DISCOUNT = 1
 
-interface UserModelDiscountsDialogProps {
+export interface UserModelDiscountsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  user: { id: number; username: string } | null
+  mode?: 'user' | 'group'
+  user?: { id: number; username: string; group?: string } | null
+  group?: string | null
+  allowGroupSelect?: boolean
   onSuccess?: () => void
 }
 
-interface DiscountDraftRow {
-  rowId: string
-  model_name: string
-  discount: string
-  effective_from: string
-  effective_to: string
-  remark: string
-}
-
-function createRowId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function padTwo(value: number): string {
-  return String(value).padStart(2, '0')
-}
-
-function unixToDateTimeLocal(timestamp?: number): string {
-  if (!timestamp || !Number.isFinite(timestamp) || timestamp <= 0) {
-    return ''
+function toDraftRow(
+  item: UserModelDiscount | GroupModelDiscount,
+  index: number
+): DiscountDraftRow {
+  const savedId =
+    'id' in item && item.id !== undefined ? String(item.id) : String(index)
+  return {
+    rowId: `saved-${savedId}-${item.model_name}`,
+    model_name: item.model_name,
+    discount: String(item.discount),
+    effective_from: unixToDateTimeLocal(item.effective_from),
+    effective_to: unixToDateTimeLocal(item.effective_to),
+    remark: item.remark ?? '',
   }
-  const date = new Date(timestamp * 1000)
-  if (Number.isNaN(date.getTime())) {
-    return ''
-  }
-  const year = date.getFullYear()
-  const month = padTwo(date.getMonth() + 1)
-  const day = padTwo(date.getDate())
-  const hours = padTwo(date.getHours())
-  const minutes = padTwo(date.getMinutes())
-  return `${year}-${month}-${day}T${hours}:${minutes}:${padTwo(date.getSeconds())}`
-}
-
-function dateTimeLocalToUnix(value: string): number | null {
-  const trimmed = value.trim()
-  if (!trimmed) {
-    return 0
-  }
-  const parsedMs = new Date(trimmed).getTime()
-  if (!Number.isFinite(parsedMs) || parsedMs <= 0) {
-    return null
-  }
-  return Math.floor(parsedMs / 1000)
-}
-
-function formatDiscountBadge(
-  raw: string,
-  t: (key: string, opts?: Record<string, unknown>) => string
-): { label: string; variant: 'secondary' | 'outline' | 'destructive' } | null {
-  if (raw.trim() === '') return null
-  const value = Number(raw)
-  if (!Number.isFinite(value) || value < 0 || value > MAX_DISCOUNT) {
-    return { label: t('Invalid'), variant: 'destructive' }
-  }
-  if (value === 0) {
-    return { label: t('Free'), variant: 'secondary' }
-  }
-  const formatted = String(value)
-  return { label: `${formatted}x`, variant: 'outline' }
-}
-
-function formatScheduleBadge(
-  effectiveFromRaw: string,
-  effectiveToRaw: string,
-  nowUnix: number,
-  t: (key: string, opts?: Record<string, unknown>) => string
-): { label: string; variant: 'secondary' | 'outline' | 'destructive' } | null {
-  const fromUnix = dateTimeLocalToUnix(effectiveFromRaw)
-  const toUnix = dateTimeLocalToUnix(effectiveToRaw)
-  if (fromUnix === null || toUnix === null) {
-    return { label: t('Invalid time'), variant: 'destructive' }
-  }
-  if (fromUnix === 0 && toUnix === 0) {
-    return null
-  }
-  if (fromUnix > 0 && toUnix > 0 && toUnix <= fromUnix) {
-    return { label: t('Invalid time'), variant: 'destructive' }
-  }
-  if (fromUnix > 0 && nowUnix < fromUnix) {
-    return { label: t('Scheduled'), variant: 'outline' }
-  }
-  if (toUnix > 0 && nowUnix >= toUnix) {
-    return { label: t('Expired'), variant: 'destructive' }
-  }
-  return { label: t('Active'), variant: 'secondary' }
 }
 
 export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const datalistId = useId()
+  const isGroupMode = props.mode === 'group'
+  const maxDiscount = isGroupMode ? MAX_GROUP_DISCOUNT : MAX_USER_DISCOUNT
   const userId = props.user?.id ?? 0
   const username = props.user?.username ?? ''
+  const userGroup = props.user?.group?.trim() ?? ''
 
+  const [selectedGroup, setSelectedGroup] = useState(props.group?.trim() ?? '')
   const [draftRows, setDraftRows] = useState<DiscountDraftRow[] | null>(null)
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000))
   const [newModelName, setNewModelName] = useState('')
@@ -152,11 +106,50 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
   const [newRemark, setNewRemark] = useState('')
   const [validationError, setValidationError] = useState<string | null>(null)
 
+  const groupsQuery = useQuery({
+    queryKey: ['groups'],
+    queryFn: async () => requireServerSuccess(await getGroups()),
+    enabled: props.open && isGroupMode && Boolean(props.allowGroupSelect),
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const availableGroups = useMemo(() => {
+    const raw = groupsQuery.data?.data ?? []
+    const unique = new Set<string>()
+    for (const item of raw) {
+      const trimmed = item.trim()
+      if (trimmed && trimmed !== 'auto') unique.add(trimmed)
+    }
+    return [...unique]
+  }, [groupsQuery.data])
+
+  // A list refresh must never silently retarget an unsaved draft.
+  const activeGroup = selectedGroup || availableGroups[0] || ''
+
   const discountsQuery = useQuery({
-    queryKey: ['user-model-discounts', userId],
+    queryKey: isGroupMode
+      ? ['group-model-discounts', activeGroup]
+      : ['user-model-discounts', userId],
+    queryFn: async () => {
+      if (isGroupMode) {
+        return (
+          requireServerSuccess(await getGroupModelDiscounts(activeGroup))
+            .data ?? []
+        )
+      }
+      return (
+        requireServerSuccess(await getUserModelDiscounts(userId)).data ?? []
+      )
+    },
+    enabled: props.open && (isGroupMode ? activeGroup.length > 0 : userId > 0),
+  })
+
+  const inheritedGroupQuery = useQuery({
+    queryKey: ['group-model-discounts', userGroup],
     queryFn: async () =>
-      requireServerSuccess(await getUserModelDiscounts(userId)).data ?? [],
-    enabled: props.open && userId > 0,
+      requireServerSuccess(await getGroupModelDiscounts(userGroup)).data ?? [],
+    enabled: props.open && !isGroupMode && userGroup.length > 0,
+    retry: false,
   })
 
   const suggestionsQuery = useQuery({
@@ -167,18 +160,14 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
   })
 
   const serverRows = useMemo<DiscountDraftRow[]>(
-    () =>
-      (discountsQuery.data ?? []).map((item) => ({
-        rowId: `saved-${item.id}-${item.model_name}`,
-        model_name: item.model_name,
-        discount: String(item.discount),
-        effective_from: unixToDateTimeLocal(item.effective_from),
-        effective_to: unixToDateTimeLocal(item.effective_to),
-        remark: item.remark ?? '',
-      })),
+    () => (discountsQuery.data ?? []).map(toDraftRow),
     [discountsQuery.data]
   )
   const rows = draftRows ?? serverRows
+  const inheritedGroupRules = useMemo(
+    () => inheritedGroupQuery.data ?? [],
+    [inheritedGroupQuery.data]
+  )
 
   useEffect(() => {
     if (!props.open) return
@@ -192,13 +181,20 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
         }
       }
     }
+    for (const rule of inheritedGroupRules) {
+      for (const timestamp of [rule.effective_from, rule.effective_to]) {
+        if (timestamp && timestamp > nowUnix) {
+          next = Math.min(next, timestamp * 1000)
+        }
+      }
+    }
     if (!Number.isFinite(next)) return
     const timer = window.setTimeout(
       () => setNowUnix(Math.floor(Date.now() / 1000)),
       Math.min(Math.max(0, next - now), 2_147_483_647)
     )
     return () => window.clearTimeout(timer)
-  }, [props.open, rows, nowUnix])
+  }, [props.open, rows, inheritedGroupRules, nowUnix])
 
   const resetLocalState = () => {
     setDraftRows(null)
@@ -216,28 +212,66 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       setNowUnix(Math.floor(Date.now() / 1000))
     } else {
       resetLocalState()
+      setSelectedGroup(props.group?.trim() ?? '')
     }
     props.onOpenChange(nextOpen)
   }
 
+  const handleGroupChange = (nextGroup: string | null) => {
+    if (!nextGroup || nextGroup === activeGroup) return
+    resetLocalState()
+    setSelectedGroup(nextGroup)
+  }
+
   const saveMutation = useMutation({
-    mutationFn: async (items: UserModelDiscountInput[]) =>
-      requireServerSuccess(await updateUserModelDiscounts(userId, items))
-        .data ?? [],
+    mutationFn: async (items: UserModelDiscountInput[]) => {
+      if (isGroupMode) {
+        return (
+          requireServerSuccess(
+            await updateGroupModelDiscounts(activeGroup, items)
+          ).data ?? []
+        )
+      }
+      return (
+        requireServerSuccess(await updateUserModelDiscounts(userId, items))
+          .data ?? []
+      )
+    },
     onSuccess: async () => {
-      toast.success(t('Model discounts updated successfully'))
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ['user-model-discounts', userId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ['pricing'] }),
-      ])
+      toast.success(
+        isGroupMode
+          ? t('Group model discounts updated successfully')
+          : t('Model discounts updated successfully')
+      )
+      if (isGroupMode) {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ['group-model-discounts'],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ['group-model-discount-counts'],
+          }),
+          queryClient.invalidateQueries({ queryKey: ['pricing'] }),
+        ])
+      } else {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: ['user-model-discounts', userId],
+          }),
+          queryClient.invalidateQueries({ queryKey: ['pricing'] }),
+        ])
+      }
       resetLocalState()
       props.onOpenChange(false)
       props.onSuccess?.()
     },
     onError: (error) => {
-      handleServerError(error, t('Failed to update model discounts'))
+      handleServerError(
+        error,
+        isGroupMode
+          ? t('Failed to update group model discounts')
+          : t('Failed to update model discounts')
+      )
     },
   })
 
@@ -273,12 +307,12 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       discountRaw.trim() === '' ||
       !Number.isFinite(parsedDiscount) ||
       parsedDiscount < 0 ||
-      parsedDiscount > MAX_DISCOUNT
+      parsedDiscount > maxDiscount
     ) {
       return {
         error: t('Discount for model {{model}} must be between 0 and {{max}}', {
           model: trimmedModel,
-          max: MAX_DISCOUNT,
+          max: maxDiscount,
         }),
       }
     }
@@ -299,6 +333,18 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       }
     }
     return { parsedDiscount, trimmedModel, effectiveFrom, effectiveTo }
+  }
+
+  const hasTarget = isGroupMode ? activeGroup.length > 0 : userId > 0
+  const canEdit =
+    hasTarget &&
+    discountsQuery.isSuccess &&
+    !discountsQuery.isFetching &&
+    !saveMutation.isPending
+
+  const editRows = (next: DiscountDraftRow[]) => {
+    if (isGroupMode) setSelectedGroup(activeGroup)
+    setDraftRows(next)
   }
 
   const handleAddRow = () => {
@@ -324,7 +370,7 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       )
       return
     }
-    setDraftRows([
+    editRows([
       ...rows,
       {
         rowId: createRowId(),
@@ -353,7 +399,7 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       | 'remark',
     value: string
   ) => {
-    setDraftRows(
+    editRows(
       rows.map((row) =>
         row.rowId === rowId ? { ...row, [field]: value } : row
       )
@@ -362,7 +408,19 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
   }
 
   const handleRemoveRow = (rowId: string) => {
-    setDraftRows(rows.filter((row) => row.rowId !== rowId))
+    editRows(rows.filter((row) => row.rowId !== rowId))
+    setValidationError(null)
+  }
+
+  const handleClearAll = () => {
+    if (!canEdit || rows.length === 0) return
+    editRows([])
+    setValidationError(null)
+  }
+
+  const handleOverrideInheritedModel = (modelName: string) => {
+    setNewModelName(modelName)
+    setNewDiscount('1')
     setValidationError(null)
   }
 
@@ -410,14 +468,43 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
     saveMutation.mutate(payload)
   }
 
-  const canEdit =
-    discountsQuery.isSuccess &&
-    !discountsQuery.isFetching &&
-    !saveMutation.isPending
   const suggestions = suggestionsQuery.data ?? []
 
+  let dialogDescription: string
+  if (isGroupMode) {
+    dialogDescription = activeGroup
+      ? t(
+          'Configure model-specific discount multipliers for group {{group}}. Applies to users whose account group is {{group}} when no personal rule matches (0–1 range, 0 = free, trailing * wildcard supported). Leave time fields empty for permanent discounts.',
+          { group: activeGroup }
+        )
+      : t(
+          'Select a user group to configure model-specific discount multipliers (0–1 range, 0 = free, trailing * wildcard supported).'
+        )
+  } else {
+    dialogDescription = t(
+      'Configure model-specific discount multipliers for {{username}}. Multiplies with group ratio (e.g., 0.8 = 20% off, 0 = free, trailing * wildcard supported). Leave time fields empty for permanent discounts.',
+      { username }
+    )
+  }
+
   let listContent: ReactNode
-  if (discountsQuery.isError) {
+  if (isGroupMode && props.allowGroupSelect && groupsQuery.isError) {
+    listContent = <ErrorState onRetry={() => void groupsQuery.refetch()} />
+  } else if (isGroupMode && props.allowGroupSelect && groupsQuery.isPending) {
+    listContent = <LoadingState message={t('Loading...')} />
+  } else if (isGroupMode && !activeGroup) {
+    listContent = (
+      <EmptyState
+        icon={Percent}
+        className='min-h-[180px]'
+        bordered
+        title={t('No groups available')}
+        description={t(
+          'Save a user group in Group Pricing before configuring group model discounts.'
+        )}
+      />
+    )
+  } else if (discountsQuery.isError) {
     listContent = <ErrorState onRetry={() => void discountsQuery.refetch()} />
   } else if (discountsQuery.isPending) {
     listContent = <LoadingState message={t('Loading...')} />
@@ -428,124 +515,163 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
         className='min-h-[180px]'
         bordered
         title={t('No model discounts configured')}
-        description={t(
-          'Add a model rule above to apply a custom pricing multiplier for this user.'
-        )}
+        description={
+          isGroupMode
+            ? t(
+                'Add a model rule above to apply a default model discount for users in this group.'
+              )
+            : t(
+                'Add a model rule above to apply a custom pricing multiplier for this user.'
+              )
+        }
       />
     )
   } else {
     listContent = (
-      <fieldset disabled={!canEdit} className='min-w-0 space-y-2.5'>
-        {rows.map((row) => {
-          const discountBadge = formatDiscountBadge(row.discount, t)
-          const scheduleBadge = formatScheduleBadge(
-            row.effective_from,
-            row.effective_to,
-            nowUnix,
-            t
-          )
-          return (
-            <div key={row.rowId} className='space-y-2 rounded-lg border p-3'>
-              <div className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.4fr)_110px_minmax(0,1fr)_auto] sm:items-center'>
-                <div className='flex min-w-0 items-center gap-2'>
+      <div className='space-y-2.5'>
+        <div className='flex items-center justify-between gap-2'>
+          <span className='text-muted-foreground text-xs'>
+            {isGroupMode
+              ? t('Group rules ({{count}})', { count: rows.length })
+              : t('Personal rules ({{count}})', { count: rows.length })}
+          </span>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            disabled={!canEdit}
+            onClick={handleClearAll}
+            className='text-destructive hover:text-destructive h-7 px-2 text-xs'
+          >
+            {t('Clear all')}
+          </Button>
+        </div>
+        <fieldset disabled={!canEdit} className='min-w-0 space-y-2.5'>
+          {rows.map((row) => {
+            const discountBadge = formatDiscountBadge(
+              row.discount,
+              maxDiscount,
+              t
+            )
+            const scheduleBadge = formatScheduleBadge(
+              row.effective_from,
+              row.effective_to,
+              nowUnix,
+              t
+            )
+            return (
+              <div key={row.rowId} className='space-y-2 rounded-lg border p-3'>
+                <div className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.4fr)_110px_minmax(0,1fr)_auto] sm:items-center'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <Input
+                      list={datalistId}
+                      aria-label={t('Model')}
+                      value={row.model_name}
+                      onChange={(e) =>
+                        handleRowChange(row.rowId, 'model_name', e.target.value)
+                      }
+                      className='font-mono text-xs'
+                    />
+                    {discountBadge && (
+                      <Badge
+                        variant={discountBadge.variant}
+                        className='shrink-0'
+                      >
+                        {discountBadge.label}
+                      </Badge>
+                    )}
+                    {scheduleBadge && (
+                      <Badge
+                        variant={scheduleBadge.variant}
+                        className='shrink-0'
+                      >
+                        {scheduleBadge.label}
+                      </Badge>
+                    )}
+                  </div>
                   <Input
-                    list={datalistId}
-                    aria-label={t('Model')}
-                    value={row.model_name}
+                    type='number'
+                    min={0}
+                    max={maxDiscount}
+                    step='0.01'
+                    aria-label={t('Discount')}
+                    value={row.discount}
                     onChange={(e) =>
-                      handleRowChange(row.rowId, 'model_name', e.target.value)
+                      handleRowChange(row.rowId, 'discount', e.target.value)
                     }
-                    className='font-mono text-xs'
                   />
-                  {discountBadge && (
-                    <Badge variant={discountBadge.variant} className='shrink-0'>
-                      {discountBadge.label}
-                    </Badge>
-                  )}
-                  {scheduleBadge && (
-                    <Badge variant={scheduleBadge.variant} className='shrink-0'>
-                      {scheduleBadge.label}
-                    </Badge>
-                  )}
-                </div>
-                <Input
-                  type='number'
-                  min={0}
-                  max={MAX_DISCOUNT}
-                  step='0.01'
-                  aria-label={t('Discount')}
-                  value={row.discount}
-                  onChange={(e) =>
-                    handleRowChange(row.rowId, 'discount', e.target.value)
-                  }
-                />
-                <Input
-                  aria-label={t('Remark')}
-                  value={row.remark}
-                  placeholder={t('Optional note')}
-                  onChange={(e) =>
-                    handleRowChange(row.rowId, 'remark', e.target.value)
-                  }
-                />
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='icon-sm'
-                  aria-label={t('Delete')}
-                  onClick={() => handleRemoveRow(row.rowId)}
-                >
-                  <Trash2
-                    className='text-destructive size-4'
-                    aria-hidden='true'
+                  <Input
+                    aria-label={t('Remark')}
+                    value={row.remark}
+                    placeholder={t('Optional note')}
+                    onChange={(e) =>
+                      handleRowChange(row.rowId, 'remark', e.target.value)
+                    }
                   />
-                </Button>
-              </div>
-              <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
-                <div className='space-y-1'>
-                  <Label
-                    htmlFor={`${row.rowId}-effective-from`}
-                    className='text-muted-foreground text-xs'
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon-sm'
+                    aria-label={t('Delete')}
+                    onClick={() => handleRemoveRow(row.rowId)}
                   >
-                    {t('Effective From')}
-                  </Label>
-                  <Input
-                    id={`${row.rowId}-effective-from`}
-                    type='datetime-local'
-                    step={1}
-                    aria-label={t('Effective From')}
-                    value={row.effective_from}
-                    onChange={(e) =>
-                      handleRowChange(
-                        row.rowId,
-                        'effective_from',
-                        e.target.value
-                      )
-                    }
-                  />
+                    <Trash2
+                      className='text-destructive size-4'
+                      aria-hidden='true'
+                    />
+                  </Button>
                 </div>
-                <div className='space-y-1'>
-                  <Label
-                    htmlFor={`${row.rowId}-effective-to`}
-                    className='text-muted-foreground text-xs'
-                  >
-                    {t('Effective To')}
-                  </Label>
-                  <Input
-                    id={`${row.rowId}-effective-to`}
-                    type='datetime-local'
-                    step={1}
-                    aria-label={t('Effective To')}
-                    value={row.effective_to}
-                    onChange={(e) =>
-                      handleRowChange(row.rowId, 'effective_to', e.target.value)
-                    }
-                  />
+                <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
+                  <div className='space-y-1'>
+                    <Label
+                      htmlFor={`${row.rowId}-effective-from`}
+                      className='text-muted-foreground text-xs'
+                    >
+                      {t('Effective From')}
+                    </Label>
+                    <Input
+                      id={`${row.rowId}-effective-from`}
+                      type='datetime-local'
+                      step={1}
+                      aria-label={t('Effective From')}
+                      value={row.effective_from}
+                      onChange={(e) =>
+                        handleRowChange(
+                          row.rowId,
+                          'effective_from',
+                          e.target.value
+                        )
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1'>
+                    <Label
+                      htmlFor={`${row.rowId}-effective-to`}
+                      className='text-muted-foreground text-xs'
+                    >
+                      {t('Effective To')}
+                    </Label>
+                    <Input
+                      id={`${row.rowId}-effective-to`}
+                      type='datetime-local'
+                      step={1}
+                      aria-label={t('Effective To')}
+                      value={row.effective_to}
+                      onChange={(e) =>
+                        handleRowChange(
+                          row.rowId,
+                          'effective_to',
+                          e.target.value
+                        )
+                      }
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          )
-        })}
-      </fieldset>
+            )
+          })}
+        </fieldset>
+      </div>
     )
   }
 
@@ -554,11 +680,8 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       open={props.open}
       onOpenChange={handleOpenChange}
       contentClassName='sm:max-w-3xl'
-      title={t('Model Discounts')}
-      description={t(
-        'Configure model-specific discount multipliers for {{username}}. Multiplies with group ratio (e.g., 0.8 = 20% off, 0 = free, trailing * wildcard supported). Leave time fields empty for permanent discounts.',
-        { username }
-      )}
+      title={isGroupMode ? t('Group Model Discounts') : t('Model Discounts')}
+      description={dialogDescription}
       bodyClassName='space-y-4'
       footer={
         <>
@@ -587,6 +710,27 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
           <option key={name} value={name} />
         ))}
       </datalist>
+
+      {isGroupMode && props.allowGroupSelect && (
+        <div className='space-y-1.5'>
+          <Label htmlFor={`${datalistId}-group-select`}>
+            {t('User Group')}
+          </Label>
+          <Combobox
+            id={`${datalistId}-group-select`}
+            options={availableGroups.map((groupName) => ({
+              value: groupName,
+              label: groupName,
+            }))}
+            value={activeGroup || null}
+            onValueChange={handleGroupChange}
+            disabled={saveMutation.isPending || availableGroups.length === 0}
+            placeholder={t('Select a group')}
+            aria-label={t('User Group')}
+            className='w-full sm:max-w-xs'
+          />
+        </div>
+      )}
 
       <fieldset
         disabled={!canEdit}
@@ -620,7 +764,7 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
               id={`${datalistId}-new-discount`}
               type='number'
               min={0}
-              max={MAX_DISCOUNT}
+              max={maxDiscount}
               step='0.01'
               value={newDiscount}
               onChange={(e) => {
@@ -703,6 +847,19 @@ export function UserModelDiscountsDialog(props: UserModelDiscountsDialogProps) {
       )}
 
       {listContent}
+
+      {!isGroupMode && userGroup && (
+        <InheritedGroupDiscountsSection
+          groupName={userGroup}
+          rules={inheritedGroupRules}
+          isLoading={inheritedGroupQuery.isPending}
+          isError={inheritedGroupQuery.isError}
+          personalRows={rows}
+          nowUnix={nowUnix}
+          canEdit={canEdit}
+          onOverrideModel={handleOverrideInheritedModel}
+        />
+      )}
     </Dialog>
   )
 }

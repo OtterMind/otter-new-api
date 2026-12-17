@@ -18,7 +18,9 @@ import (
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -465,7 +467,7 @@ func TestExecuteTaskSubmissionDisconnectAfterDurableInsertDoesNotRefund(t *testi
 func setupTaskSubmissionDatabase(t *testing.T, migrate bool, events *[]string) *gorm.DB {
 	t.Helper()
 	previousDB := model.DB
-	models := []any{&model.UserModelDiscount{}}
+	models := []any{&model.UserModelDiscount{}, &model.GroupModelDiscountSet{}}
 	if migrate {
 		models = append(models, &model.Task{})
 	}
@@ -547,7 +549,7 @@ func openTaskDialectDatabase(t *testing.T, models ...any) (*gorm.DB, common.Data
 }
 
 func TestImmediateTaskSettlementDatabase(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.UserModelDiscount{}, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{})
+	db, dialect := openTaskDialectDatabase(t, &model.UserModelDiscount{}, &model.GroupModelDiscountSet{}, &model.User{}, &model.Channel{}, &model.Task{}, &model.Log{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldMemory, oldBatch, oldConsume, oldExport := common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.DataExportEnabled
@@ -560,6 +562,11 @@ func TestImmediateTaskSettlementDatabase(t *testing.T) {
 		common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.DataExportEnabled = oldRedis, oldMemory, oldBatch, oldConsume, oldExport
 	})
 
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"members":1}`))
+	_, err := model.ReplaceGroupModelDiscounts("members", []model.UserModelDiscountInput{{ModelName: "document-model", Discount: 0.75}})
+	require.NoError(t, err)
 	const expression = `u("units") == 7 ? tier("missing", u("missing") * 1.0) : u("units") == 8 ? tier("invalid", -1.0) : u("units") > 3 ? tier("bulk", u("units") * 0.01) : tier("small", u("units") * 0.01)`
 	withTieredBillingConfig(t, map[string]string{"document-model": "tiered_expr"}, map[string]string{"document-model": expression})
 	const source = `
@@ -578,7 +585,7 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 		actual       any
 		count        float64
 	}{
-		{"discounted", "SUCCESS", 2, 2}, {"partial", "SUCCESS", 2, 2}, {"zero", "SUCCESS", 0, 0}, {"larger", "SUCCESS", 6, 6},
+		{"group discount", "SUCCESS", 2, 2}, {"discounted", "SUCCESS", 2, 2}, {"partial", "SUCCESS", 2, 2}, {"zero", "SUCCESS", 0, 0}, {"larger", "SUCCESS", 6, 6},
 		{"invalid usage", "SUCCESS", -1, 4}, {"expression failure", "SUCCESS", 7, 4}, {"negative result", "SUCCESS", 8, 4}, {"missing usage", "SUCCESS", nil, 4}, {"failed", "FAILURE", 9, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -599,7 +606,9 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 			user := model.User{Username: fmt.Sprintf("task_user_%d", index), AffCode: fmt.Sprintf("task_aff_%d", index), Quota: initial}
 			require.NoError(t, db.Create(&user).Error)
 			discount := 1.0
-			if tc.name == "discounted" {
+			if tc.name == "group discount" {
+				discount = 0.75
+			} else if tc.name == "discounted" {
 				discount = 0.5
 				require.NoError(t, db.Create(&model.UserModelDiscount{UserId: user.Id, ModelName: "document-*", Discount: discount}).Error)
 			}
@@ -618,6 +627,9 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 			info.UserId = user.Id
 			info.OriginModelName = "document-model"
 			info.UserGroup = "default"
+			if tc.name == "group discount" || tc.name == "discounted" {
+				info.UserGroup = "members"
+			}
 			info.UsingGroup = "default"
 			info.IsPlayground = true
 			info.UserSetting.BillingPreference = "wallet_only"
@@ -651,6 +663,16 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 			assert.Equal(t, want, logs[0].Quota)
 			var other map[string]any
 			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
+			switch tc.name {
+			case "group discount":
+				assert.Equal(t, "group", stored.PrivateData.BillingContext.ModelDiscountSource)
+				assert.Equal(t, "members", stored.PrivateData.BillingContext.DiscountGroup)
+				assert.Equal(t, "group", other["model_discount_source"])
+				assert.Equal(t, "members", other["discount_group"])
+			case "discounted":
+				assert.Equal(t, "user", other["model_discount_source"])
+				assert.NotContains(t, other, "discount_group")
+			}
 			if tc.status == "SUCCESS" {
 				assert.Equal(t, tc.count, other["usage_facts"].(map[string]any)["units"])
 			}
@@ -683,6 +705,8 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "request_failed", Source: "system"}, events[0].Decision)
 	assert.Equal(t, http.StatusServiceUnavailable, events[0].Status)
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: http.StatusForbidden, LocalError: true, Message: "billing"}, 2), "local errors stop once the status rules do not force a retry")
+	unavailable := service.TaskErrorWrapperLocal(helper.ErrModelDiscountUnavailable, "model_price_error", http.StatusServiceUnavailable)
+	assert.Equal(t, "stop", decideTaskRetry(c, unavailable, 3).Action, "a different channel cannot recover a failed discount lookup")
 }
 
 func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {

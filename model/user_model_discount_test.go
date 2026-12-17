@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -310,4 +311,80 @@ func TestUserModelDiscountCRUD(t *testing.T) {
 
 	_, _, ok = resolveAt(userID, common.GetTimestamp(), "gpt-4o")
 	assert.False(t, ok)
+}
+
+func TestParseGroupModelDiscountRulesJSONAndEffectivePrecedence(t *testing.T) {
+	validJSON := `[
+		{"model_name":" gpt-4o ","discount":0.8,"effective_from":1000,"effective_to":2000,"remark":" vip "},
+		{"model_name":"free-model","discount":0},
+		{"model_name":"full-price","discount":1},
+		{"model_name":"claude-*","discount":0.75}
+	]`
+	parsed, err := ParseGroupModelDiscountRulesJSON([]byte(validJSON))
+	require.NoError(t, err)
+	require.Len(t, parsed, 4)
+	assert.Equal(t, "gpt-4o", parsed[0].ModelName)
+	assert.Equal(t, "vip", parsed[0].Remark)
+	assert.Equal(t, 0.0, parsed[1].Discount)
+	assert.Equal(t, 1.0, parsed[2].Discount)
+
+	empty, err := ParseGroupModelDiscountRulesJSON([]byte(`[]`))
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+
+	for _, invalid := range []string{
+		``,
+		`null`,
+		`{}`,
+		`[] {}`,
+		`[null]`,
+		`[{}]`,
+		`[{"model_name":null,"discount":0.8}]`,
+		`[{"model_name":"gpt-4o"}]`,
+		`[{"model_name":"gpt-4o","discount":null}]`,
+		`[{"model_name":"gpt-4o","discount":"0.8"}]`,
+		`[{"model_name":"gpt-4o","discount":1.01}]`,
+		`[{"model_name":"gpt-4o","discount":-0.1}]`,
+		`[{"model_name":"gpt-4o","discount":0.8,"effective_from":null}]`,
+		`[{"model_name":"gpt-4o","discount":0.8,"effective_to":null}]`,
+		`[{"model_name":"gpt-4o","discount":0.8,"remark":null}]`,
+		`[{"model_name":"gpt-4o","discount":0.8,"effective_from":1.5}]`,
+		`[{"model_name":"gpt-4o","discount":0.8,"effective_from":2000,"effective_to":1000}]`,
+		`[{"model_name":"gpt-*-mini","discount":0.8}]`,
+		`[{"model_name":"gpt-4o","discount":0.8},{"model_name":" gpt-4o ","discount":0.5}]`,
+	} {
+		_, err := ParseGroupModelDiscountRulesJSON([]byte(invalid))
+		require.Error(t, err, "expected strict rejection for %s", invalid)
+	}
+
+	userRules := map[string]float64{
+		"gpt-4o":   1.0, // explicit 1 overrides group discount
+		"claude-*": 0.9, // user wildcard overrides group exact
+		"surch":    1.5, // user allows > 1
+	}
+	groupRules := map[string]float64{
+		"gpt-4o":            0.5,
+		"claude-sonnet-4-5": 0.6,
+		"gemini-2.5-flash":  0.7,
+		"gemini-*":          0.85,
+		"bad-group":         1.2, // > 1 ignored for group
+	}
+
+	r := MatchEffectiveModelDiscount(userRules, groupRules, "vip", "gpt-4o")
+	assert.Equal(t, types.ResolvedModelDiscount{Discount: 1.0, Matched: true, Source: types.ModelDiscountSourceUser}, r)
+
+	r = MatchEffectiveModelDiscount(userRules, groupRules, "vip", "claude-sonnet-4-5")
+	assert.Equal(t, types.ResolvedModelDiscount{Discount: 0.9, Matched: true, Source: types.ModelDiscountSourceUser}, r)
+
+	r = MatchEffectiveModelDiscount(userRules, groupRules, "vip", "gemini-2.5-flash-thinking", "gemini-2.5-flash")
+	assert.Equal(t, types.ResolvedModelDiscount{Discount: 0.7, Matched: true, Source: types.ModelDiscountSourceGroup, DiscountGroup: "vip"}, r)
+
+	r = MatchEffectiveModelDiscount(userRules, groupRules, "vip", "gemini-2.5-pro")
+	assert.Equal(t, types.ResolvedModelDiscount{Discount: 0.85, Matched: true, Source: types.ModelDiscountSourceGroup, DiscountGroup: "vip"}, r)
+
+	r = MatchEffectiveModelDiscount(userRules, groupRules, "vip", "bad-group")
+	assert.Equal(t, types.ResolvedModelDiscount{Discount: 1.0}, r)
+
+	r = MatchEffectiveModelDiscount(userRules, groupRules, "vip", "unmatched-model")
+	assert.Equal(t, types.ResolvedModelDiscount{Discount: 1.0}, r)
 }

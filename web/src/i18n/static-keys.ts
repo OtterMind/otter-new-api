@@ -934,4 +934,9 @@ export const STATIC_I18N_KEYS = [
   'Channel priorities changed. Refresh and try again.',
   'Invalid channel priority move',
   'Channel priority is outside the sortable range',
+  // Group model discount messages.
+  'Auto group does not support model discounts',
+  'Group name is too long (max {{max}} characters)',
+  'Group {{group}} does not exist',
+  'Updated model discounts for group {{group}} (count: {{count}})',
 ] as const

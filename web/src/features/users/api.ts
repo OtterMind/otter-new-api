@@ -33,6 +33,7 @@ import type {
   ManageUserQuotaPayload,
   UserModelDiscount,
   UserModelDiscountInput,
+  GroupModelDiscount,
   ApiResponse,
 } from './types'
 
@@ -296,23 +297,43 @@ export async function updateUserModelDiscounts(
 }
 
 /**
- * Load available model name suggestions for discount configuration.
+ * Get per-model discount rules configured for a group (admin)
+ */
+export async function getGroupModelDiscounts(
+  group: string
+): Promise<ApiResponse<GroupModelDiscount[]>> {
+  const res = await api.get('/api/group/model_discounts', {
+    params: { group },
+  })
+  return res.data
+}
+
+/**
+ * Replace all per-model discount rules for a group (admin)
+ */
+export async function updateGroupModelDiscounts(
+  group: string,
+  items: UserModelDiscountInput[]
+): Promise<ApiResponse<GroupModelDiscount[]>> {
+  const res = await api.put('/api/group/model_discounts', { group, items })
+  return res.data
+}
+
+/**
+ * Get configured model discount rule counts keyed by group name (admin)
+ */
+export async function getGroupModelDiscountCounts(): Promise<
+  ApiResponse<Record<string, number>>
+> {
+  const res = await api.get('/api/group/model_discounts/counts')
+  return res.data
+}
+
+/**
+ * Suggest only models enabled on the gateway for discount configuration.
  */
 export async function getDiscountModelSuggestions(): Promise<string[]> {
   const names = new Set<string>()
-  try {
-    const res =
-      await api.get<ApiResponse<Record<string, string[]>>>('/api/models')
-    if (res.data?.success && res.data.data) {
-      for (const models of Object.values(res.data.data)) {
-        for (const name of models) {
-          if (name) names.add(name)
-        }
-      }
-    }
-  } catch {
-    // Suggestions are optional; manual input and wildcards always work.
-  }
   try {
     const res = await api.get<ApiResponse<string[]>>(
       '/api/channel/models_enabled'
@@ -323,7 +344,8 @@ export async function getDiscountModelSuggestions(): Promise<string[]> {
       }
     }
   } catch {
-    // Admins without ChannelRead permission still have /api/models suggestions.
+    // Suggestions are optional; manual input and wildcards always work.
+    return []
   }
   return [...names].sort((a, b) => a.localeCompare(b))
 }

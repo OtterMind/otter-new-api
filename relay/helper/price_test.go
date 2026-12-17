@@ -812,7 +812,7 @@ func TestModelPriceHelperAppliesUserModelDiscount(t *testing.T) {
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}, &model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}, &model.GroupModelDiscountSet{}, &model.User{}))
 	require.NoError(t, db.Create(&model.User{Id: 77, Username: "discount-user", Role: common.RoleCommonUser}).Error)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)

@@ -38,6 +38,7 @@ import { StaticDataTable } from '@/components/data-table'
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { GroupBadge } from '@/components/group-badge'
 import { PublicLayout } from '@/components/layout'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -81,6 +82,7 @@ import {
 import { parseTags } from '../lib/filters'
 import {
   getAvailableGroups,
+  getModelDiscountBadgeLabel,
   getUserModelDiscount,
   getConfiguredGroupRatio,
   isTokenBasedModel,
@@ -610,6 +612,7 @@ function ModelHeader(props: { model: PricingModel }) {
   const modelIconKey = model.icon || model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 20) : null
   const description = model.description || model.vendor_description || null
+  const discountBadgeLabel = getModelDiscountBadgeLabel(model, t)
 
   return (
     <header className='pb-4'>
@@ -633,6 +636,11 @@ function ModelHeader(props: { model: PricingModel }) {
         )}
         <span className='text-muted-foreground/30'>·</span>
         <ModelBillingModeBadge model={model} />
+        {discountBadgeLabel && (
+          <Badge variant='secondary' className='h-5 px-1.5 text-[11px]'>
+            {discountBadgeLabel}
+          </Badge>
+        )}
       </div>
       {description && (
         <p className='text-muted-foreground mt-2 text-sm leading-relaxed'>
@@ -859,7 +867,11 @@ function PriceSection(props: {
           </span>
           <span className='text-foreground font-mono text-sm font-semibold tabular-nums'>
             {formatFixedPrice(
-              { ...props.model, user_model_discount: undefined },
+              {
+                ...props.model,
+                user_model_discount: undefined,
+                model_discount_source: undefined,
+              },
               baseGroupKey,
               props.showRechargePrice,
               props.priceRate,
@@ -876,7 +888,11 @@ function PriceSection(props: {
   const renderPrice = (type: PriceType) => (
     <>
       {formatGroupPrice(
-        { ...props.model, user_model_discount: undefined },
+        {
+          ...props.model,
+          user_model_discount: undefined,
+          model_discount_source: undefined,
+        },
         baseGroupKey,
         type,
         props.tokenUnit,

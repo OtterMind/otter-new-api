@@ -61,6 +61,7 @@ func TestMain(m *testing.M) {
 		&model.SystemTask{},
 		&model.SystemTaskLock{},
 		&model.UserModelDiscount{},
+		&model.GroupModelDiscountSet{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -76,6 +77,7 @@ func truncate(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
 		model.DB.Exec("DELETE FROM user_model_discounts")
+		model.DB.Exec("DELETE FROM group_model_discount_sets")
 		model.DB.Exec("DELETE FROM tasks")
 		model.DB.Exec("DELETE FROM users")
 		model.DB.Exec("DELETE FROM tokens")
@@ -1856,6 +1858,25 @@ func TestTaskBillingPreservesFrozenUserModelDiscount(t *testing.T) {
 	parsed := other.Snapshot()
 	assert.Equal(t, 0.5, parsed["user_model_discount"])
 	assert.Equal(t, 1.0, parsed["group_ratio"])
+	assert.NotContains(t, parsed, "model_discount_source", "legacy task")
+	assert.NotContains(t, parsed, "discount_group")
+
+	// Completion and refund logs must use the stored source, even after a group change.
+	bc := task.PrivateData.BillingContext
+	bc.ModelDiscountSource, bc.DiscountGroup = types.ModelDiscountSourceGroup, "vip"
+	groupLog := taskBillingOther(task).Snapshot()
+	assert.Equal(t, 0.5, groupLog["user_model_discount"])
+	assert.Equal(t, "group", groupLog["model_discount_source"])
+	assert.Equal(t, "vip", groupLog["discount_group"])
+	bc.ModelDiscountSource = types.ModelDiscountSourceUser
+	personalLog := taskBillingOther(task).Snapshot()
+	assert.Equal(t, "user", personalLog["model_discount_source"])
+	assert.NotContains(t, personalLog, "discount_group")
+	bc.UserModelDiscount = nil
+	unmatched := taskBillingOther(task).Snapshot()
+	assert.NotContains(t, unmatched, "user_model_discount")
+	assert.NotContains(t, unmatched, "model_discount_source")
+	assert.NotContains(t, unmatched, "discount_group")
 
 	// Tiered task completion also honors frozen snapshot UserModelDiscount.
 	snap := &billingexpr.BillingSnapshot{

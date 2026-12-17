@@ -1716,24 +1716,39 @@ func TestPostTextConsumeQuotaAppliesUserModelDiscountAndPreservesGroupRatioLog(t
 	seedChannel(t, channelID)
 
 	tests := []struct {
-		name            string
-		modelName       string
-		discount        float64
-		wantQuota       int
-		wantLogDiscount float64
-		includeToolCall bool
+		name              string
+		modelName         string
+		discount          float64
+		source            string
+		discountGroup     string
+		wantQuota         int
+		wantLogDiscount   float64
+		wantDiscountGroup string
+		includeToolCall   bool
 	}{
 		{
 			name:            "half discount applies to token billing",
 			modelName:       "discounted-text-model",
 			discount:        0.5,
+			source:          hosttypes.ModelDiscountSourceUser,
 			wantQuota:       1500, // (1000 + 200*2.5) * modelRatio(1) * groupRatio(2) * discount(0.5)
 			wantLogDiscount: 0.5,
+		},
+		{
+			name:              "group discount logs source and discount_group while keeping group_ratio",
+			modelName:         "discounted-text-model",
+			discount:          0.75,
+			source:            hosttypes.ModelDiscountSourceGroup,
+			discountGroup:     "vip",
+			wantQuota:         2250, // (1000 + 200*2.5) * modelRatio(1) * groupRatio(2) * discount(0.75)
+			wantLogDiscount:   0.75,
+			wantDiscountGroup: "vip",
 		},
 		{
 			name:            "zero discount makes model free without minimum 1 quota",
 			modelName:       "discounted-text-model",
 			discount:        0,
+			source:          hosttypes.ModelDiscountSourceUser,
 			wantQuota:       0,
 			wantLogDiscount: 0,
 		},
@@ -1741,16 +1756,20 @@ func TestPostTextConsumeQuotaAppliesUserModelDiscountAndPreservesGroupRatioLog(t
 			name:            "surcharge above 1 applies cleanly",
 			modelName:       "discounted-text-model",
 			discount:        1.5,
+			source:          hosttypes.ModelDiscountSourceUser,
 			wantQuota:       4500, // (1000 + 200*2.5) * 1 * 2 * 1.5
 			wantLogDiscount: 1.5,
 		},
 		{
-			name:            "tool surcharge stays on group ratio while model is discounted",
-			modelName:       "gpt-4o",
-			discount:        0,
-			includeToolCall: true,
-			wantQuota:       common.QuotaFromFloat(operation_setting.GetToolPriceForModel(dto.BuildInToolWebSearchPreview, "gpt-4o") / 1000.0 * 2.0 * common.QuotaPerUnit),
-			wantLogDiscount: 0,
+			name:              "tool surcharge stays on group ratio while group discount is free",
+			modelName:         "gpt-4o",
+			discount:          0,
+			source:            hosttypes.ModelDiscountSourceGroup,
+			discountGroup:     "vip",
+			includeToolCall:   true,
+			wantQuota:         common.QuotaFromFloat(operation_setting.GetToolPriceForModel(dto.BuildInToolWebSearchPreview, "gpt-4o") / 1000.0 * 2.0 * common.QuotaPerUnit),
+			wantLogDiscount:   0,
+			wantDiscountGroup: "vip",
 		},
 	}
 
@@ -1770,6 +1789,8 @@ func TestPostTextConsumeQuotaAppliesUserModelDiscountAndPreservesGroupRatioLog(t
 					GroupRatioInfo:       hosttypes.GroupRatioInfo{GroupRatio: 2},
 					UserModelDiscount:    tc.discount,
 					HasUserModelDiscount: true,
+					ModelDiscountSource:  tc.source,
+					DiscountGroup:        tc.discountGroup,
 				},
 			}
 			if tc.includeToolCall {
@@ -1795,6 +1816,12 @@ func TestPostTextConsumeQuotaAppliesUserModelDiscountAndPreservesGroupRatioLog(t
 			require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
 			assert.Equal(t, 2.0, other["group_ratio"], "logged group_ratio must stay unmodified")
 			assert.Equal(t, tc.wantLogDiscount, other["user_model_discount"])
+			assert.Equal(t, tc.source, other["model_discount_source"])
+			if tc.wantDiscountGroup != "" {
+				assert.Equal(t, tc.wantDiscountGroup, other["discount_group"])
+			} else {
+				assert.NotContains(t, other, "discount_group")
+			}
 		})
 	}
 }

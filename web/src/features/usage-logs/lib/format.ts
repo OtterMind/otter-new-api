@@ -484,6 +484,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.model_discounts_update':
     'Updated model discounts for user {{username}} (ID: {{id}}, count: {{count}})',
+  'group.model_discounts_update':
+    'Updated model discounts for group {{group}} (count: {{count}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',
   'user.account_delete': 'Account deletion',
   'user.manage': 'Performed {{action}} on user {{username}} (ID: {{id}})',
@@ -573,6 +575,52 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'log.cleanup_start': 'Log cleanup task started.',
   // Generic middleware fallback
   generic: '{{method}} {{route}}',
+}
+
+/**
+ * Format the model discount breakdown recorded in a usage log's `other` payload,
+ * including its source ("user" override vs account "group") and discount group.
+ */
+export function formatLogModelDiscount(
+  other: LogOtherData | null | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): { label: string; value: string; summary: string } | null {
+  if (
+    other?.user_model_discount == null ||
+    !Number.isFinite(other.user_model_discount)
+  ) {
+    return null
+  }
+  const discountValue = `${String(other.user_model_discount)}x`
+  const source = other.model_discount_source?.trim()
+  const discountGroup = other.discount_group?.trim()
+
+  if (source === 'group') {
+    const label = t('Group Model Discount')
+    const value = discountGroup
+      ? `${discountValue} (${discountGroup})`
+      : discountValue
+    const summary = discountGroup
+      ? `${label} (${discountGroup}) ${discountValue}`
+      : `${label} ${discountValue}`
+    return { label, value, summary }
+  }
+
+  if (source === 'user') {
+    const label = t('Personal Model Discount')
+    return {
+      label,
+      value: discountValue,
+      summary: `${label} ${discountValue}`,
+    }
+  }
+
+  const label = t('Model Discount')
+  return {
+    label,
+    value: discountValue,
+    summary: `${label} ${discountValue}`,
+  }
 }
 
 /**

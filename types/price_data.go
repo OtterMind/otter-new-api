@@ -13,7 +13,19 @@ const (
 	ClaudeCacheCreation1hMultiplier = 6 / 3.75
 	// https://developers.openai.com/api/docs/guides/prompt-caching
 	OpenAICacheCreation12hMultiplier = 2
+
+	ModelDiscountSourceUser  = "user"
+	ModelDiscountSourceGroup = "group"
 )
+
+// ResolvedModelDiscount holds the single-request model discount decision,
+// including misses (Matched=false), so retries reuse it without re-querying.
+type ResolvedModelDiscount struct {
+	Discount      float64
+	Matched       bool
+	Source        string
+	DiscountGroup string
+}
 
 type GroupRatioInfo struct {
 	GroupRatio        float64
@@ -41,9 +53,11 @@ type PriceData struct {
 	GroupRatioInfo        GroupRatioInfo
 	UserModelDiscount     float64
 	HasUserModelDiscount  bool
+	ModelDiscountSource   string
+	DiscountGroup         string
 }
 
-// EffectiveUserModelDiscount returns the per-user per-model discount
+// EffectiveUserModelDiscount returns the per-user or per-group model discount
 // multiplier, defaulting to 1.0 when no discount rule matched.
 func (p *PriceData) EffectiveUserModelDiscount() float64 {
 	if p == nil || !p.HasUserModelDiscount {

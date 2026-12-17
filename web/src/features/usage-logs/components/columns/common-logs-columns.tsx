@@ -56,6 +56,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
+  formatLogModelDiscount,
   formatModelName,
   decodeBillingExprB64,
   getTieredBillingSummary,
@@ -338,12 +339,10 @@ function buildTypeDetailSegments(
       }
     }
   }
-  if (
-    other.user_model_discount != null &&
-    Number.isFinite(other.user_model_discount)
-  ) {
+  const modelDiscount = formatLogModelDiscount(other, t)
+  if (modelDiscount) {
     segments.push({
-      text: `${t('Model Discount')} ${other.user_model_discount}x`,
+      text: modelDiscount.summary,
     })
   }
 

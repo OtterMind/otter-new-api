@@ -405,6 +405,8 @@ func RelayMidjourney(c *gin.Context) {
 		if mjErr.Code == 30 {
 			mjErr.Result = i18n.T(c, i18n.MsgRelayGroupSaturated)
 			statusCode = http.StatusTooManyRequests
+		} else if mjErr.Description == helper.ErrModelDiscountUnavailable.Error() {
+			statusCode = http.StatusServiceUnavailable
 		}
 		reportErr = types.NewErrorWithStatusCode(fmt.Errorf("%s %s", mjErr.Description, mjErr.Result), types.ErrorCodeBadResponseStatusCode, statusCode)
 		c.JSON(statusCode, gin.H{
@@ -785,14 +787,16 @@ func executeTaskSubmissionWith(
 		taskUserModelDiscount = &d
 	}
 	task.PrivateData.BillingContext = &model.TaskBillingContext{
-		ModelPrice:        relayInfo.PriceData.ModelPrice,
-		GroupRatio:        relayInfo.PriceData.GroupRatioInfo.GroupRatio,
-		UserModelDiscount: taskUserModelDiscount,
-		ModelRatio:        relayInfo.PriceData.ModelRatio,
-		OtherRatios:       relayInfo.PriceData.OtherRatios(),
-		OriginModelName:   relayInfo.OriginModelName,
-		PerCallBilling:    common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
-		TieredSnapshot:    relayInfo.TieredBillingSnapshot,
+		ModelPrice:          relayInfo.PriceData.ModelPrice,
+		GroupRatio:          relayInfo.PriceData.GroupRatioInfo.GroupRatio,
+		UserModelDiscount:   taskUserModelDiscount,
+		ModelDiscountSource: relayInfo.PriceData.ModelDiscountSource,
+		DiscountGroup:       relayInfo.PriceData.DiscountGroup,
+		ModelRatio:          relayInfo.PriceData.ModelRatio,
+		OtherRatios:         relayInfo.PriceData.OtherRatios(),
+		OriginModelName:     relayInfo.OriginModelName,
+		PerCallBilling:      common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
+		TieredSnapshot:      relayInfo.TieredBillingSnapshot,
 	}
 	task.Quota = result.Quota
 	task.Data = result.TaskData
@@ -977,6 +981,8 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	switch {
 	case taskErr == nil:
 		stop.Reason = "request_completed"
+	case errors.Is(taskErr.Error, helper.ErrModelDiscountUnavailable):
+		stop.Reason = "local_rejection"
 	case taskErr.NoRetry:
 		stop.Reason = "task_accepted"
 	case requestplugin.Stopped(taskErr):

@@ -100,6 +100,23 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	}
 }
 
+func attachModelDiscountLogInfo(other *model.LogOther, priceData hosttypes.PriceData) {
+	if other == nil || !priceData.HasUserModelDiscount {
+		return
+	}
+	setModelDiscountLogFields(other, priceData.UserModelDiscount, priceData.ModelDiscountSource, priceData.DiscountGroup)
+}
+
+func setModelDiscountLogFields(other *model.LogOther, discount float64, source, group string) {
+	other.SetPublic("user_model_discount", discount)
+	if source != "" {
+		other.SetPublic("model_discount_source", source)
+	}
+	if source == hosttypes.ModelDiscountSourceGroup && group != "" {
+		other.SetPublic("discount_group", group)
+	}
+}
+
 func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelRatio, groupRatio, completionRatio float64,
 	cacheTokens int, cacheRatio float64, modelPrice float64, userGroupRatio float64) *model.LogOther {
 	MarkRequestPolicySuccess(ctx, relayInfo.StreamStatus)
@@ -111,8 +128,8 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other.SetPublic("cache_ratio", cacheRatio)
 	other.SetPublic("model_price", modelPrice)
 	other.SetPublic("user_group_ratio", userGroupRatio)
-	if relayInfo != nil && relayInfo.PriceData.HasUserModelDiscount {
-		other.SetPublic("user_model_discount", relayInfo.PriceData.UserModelDiscount)
+	if relayInfo != nil {
+		attachModelDiscountLogInfo(other, relayInfo.PriceData)
 	}
 	other.SetPublic("frt", float64(relayInfo.FirstResponseTime.UnixMilli()-relayInfo.StartTime.UnixMilli()))
 	if relayInfo.ReasoningEffort != "" {
@@ -347,9 +364,7 @@ func GenerateMjOtherInfo(relayInfo *relaycommon.RelayInfo, priceData hosttypes.P
 	if priceData.GroupRatioInfo.HasSpecialRatio {
 		other.SetPublic("user_group_ratio", priceData.GroupRatioInfo.GroupSpecialRatio)
 	}
-	if priceData.HasUserModelDiscount {
-		other.SetPublic("user_model_discount", priceData.UserModelDiscount)
-	}
+	attachModelDiscountLogInfo(other, priceData)
 	appendRequestPath(nil, relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)
 	return other

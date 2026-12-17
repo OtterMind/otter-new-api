@@ -315,11 +315,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			return nil, service.TaskErrorWrapper(runErr, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 		groupRatioInfo := helper.HandleGroupRatio(c, info)
-		userModelDiscount, hasUserModelDiscount, err := helper.ResolveUserModelDiscount(info)
+		resolvedDiscount, err := helper.ResolveModelDiscount(info)
 		if err != nil {
 			return nil, service.TaskErrorWrapperLocal(err, "model_price_error", http.StatusServiceUnavailable)
 		}
-		effectiveGroupRatio := groupRatioInfo.GroupRatio * userModelDiscount
+		effectiveGroupRatio := groupRatioInfo.GroupRatio * resolvedDiscount.Discount
 		quota, clamp := common.QuotaRoundChecked(cost * common.QuotaPerUnit * effectiveGroupRatio)
 		noteTaskQuotaClamp(info, clamp)
 		freeModel := !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume && effectiveGroupRatio == 0
@@ -327,8 +327,8 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			quota = 0
 		}
 		var snapshotDiscount *float64
-		if hasUserModelDiscount {
-			d := userModelDiscount
+		if resolvedDiscount.Matched {
+			d := resolvedDiscount.Discount
 			snapshotDiscount = &d
 		}
 		priceData = types.PriceData{
@@ -336,8 +336,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			Quota:                quota,
 			QuotaToPreConsume:    quota,
 			GroupRatioInfo:       groupRatioInfo,
-			UserModelDiscount:    userModelDiscount,
-			HasUserModelDiscount: hasUserModelDiscount,
+			UserModelDiscount:    resolvedDiscount.Discount,
+			HasUserModelDiscount: resolvedDiscount.Matched,
+			ModelDiscountSource:  resolvedDiscount.Source,
+			DiscountGroup:        resolvedDiscount.DiscountGroup,
 		}
 		info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
 			BillingMode:               billing_setting.BillingModeTieredExpr,
@@ -360,6 +362,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			err = errors.New(i18n.T(c, i18n.MsgRelayTaskPriceNotConfigured, map[string]any{"Model": modelName, "Plugin": pluginKey}))
 		}
 		if err != nil {
+			if errors.Is(err, helper.ErrModelDiscountUnavailable) {
+				return nil, service.TaskErrorWrapperLocal(err, "model_price_error", http.StatusServiceUnavailable)
+			}
 			return nil, service.TaskErrorWrapper(err, "model_price_error", http.StatusBadRequest, common.UpstreamAddresses(c)...)
 		}
 	}

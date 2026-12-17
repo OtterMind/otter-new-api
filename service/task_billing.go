@@ -61,9 +61,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other.SetPublic("user_group_ratio", info.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
-	if info.PriceData.HasUserModelDiscount {
-		other.SetPublic("user_model_discount", info.PriceData.UserModelDiscount)
-	}
+	attachModelDiscountLogInfo(other, info.PriceData)
 	if info.IsModelMapped {
 		other.SetPublic("is_model_mapped", true)
 		other.SetPublic("upstream_model_name", info.UpstreamModelName)
@@ -164,7 +162,7 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 		}
 		other.SetPublic("group_ratio", bc.GroupRatio)
 		if bc.UserModelDiscount != nil {
-			other.SetPublic("user_model_discount", *bc.UserModelDiscount)
+			setModelDiscountLogFields(other, *bc.UserModelDiscount, bc.ModelDiscountSource, bc.DiscountGroup)
 		}
 		if priceData := taskBillingContextPriceData(bc); priceData != nil {
 			for k, v := range priceData.OtherRatios() {

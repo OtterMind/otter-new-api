@@ -16,24 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangle,
   ChevronDown,
   Search,
   X,
   Info,
+  Percent,
   Plus,
   Trash2,
 } from 'lucide-react'
 import { Reorder } from 'motion/react'
-import {
-  useState,
-  useMemo,
-  useEffect,
-  useCallback,
-  memo,
-  type ReactNode,
-} from 'react'
+import { useState, useMemo, useCallback, memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
@@ -47,6 +42,7 @@ import {
 } from '@/components/drawer-layout'
 import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -79,8 +75,17 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import { getGroupModelDiscountCounts } from '@/features/users/api'
+import { UserModelDiscountsDialog } from '@/features/users/components/dialogs/user-model-discounts-dialog'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { safeJsonParse } from '../utils/json-parser'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
@@ -282,6 +287,17 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [detailGroup, setDetailGroup] = useState<string | null>(null)
+  const [discountDialogGroup, setDiscountDialogGroup] = useState<string | null>(
+    null
+  )
+  const discountCountsQuery = useQuery({
+    queryKey: ['group-model-discount-counts'],
+    queryFn: async () =>
+      requireServerSuccess(await getGroupModelDiscountCounts()).data ?? {},
+    staleTime: 60 * 1000,
+    retry: false,
+  })
+  const discountCounts = discountCountsQuery.data ?? {}
 
   const registry = useMemo<RegistryEntry[]>(() => {
     const ratioMap = parseRatioMap(groupRatio)
@@ -370,8 +386,10 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
           groupRatio={groupRatio}
           userUsableGroups={userUsableGroups}
           topupGroupRatio={topupGroupRatio}
+          discountCounts={discountCounts}
           onChange={onChange}
           onShowDetail={setDetailGroup}
+          onManageDiscounts={setDiscountDialogGroup}
         />
       </TabsContent>
       <TabsContent value='overrides' keepMounted>
@@ -466,7 +484,24 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
         groupGroupRatio={groupGroupRatio}
         autoGroups={autoGroupsList}
         groupSpecialUsableGroup={groupSpecialUsableGroup}
+        discountCounts={discountCounts}
+        onManageDiscounts={(groupName) => {
+          setDetailGroup(null)
+          setDiscountDialogGroup(groupName)
+        }}
       />
+
+      {discountDialogGroup !== null && (
+        <UserModelDiscountsDialog
+          key={discountDialogGroup}
+          open
+          mode='group'
+          group={discountDialogGroup}
+          onOpenChange={(open) => {
+            if (!open) setDiscountDialogGroup(null)
+          }}
+        />
+      )}
     </Tabs>
   )
 })
@@ -475,16 +510,20 @@ type GroupPricingTableProps = {
   groupRatio: string
   userUsableGroups: string
   topupGroupRatio: string
+  discountCounts: Record<string, number>
   onChange: (field: string, value: string) => void
   onShowDetail: (name: string) => void
+  onManageDiscounts: (name: string) => void
 }
 
 function GroupPricingTable({
   groupRatio,
   userUsableGroups,
   topupGroupRatio,
+  discountCounts,
   onChange,
   onShowDetail,
+  onManageDiscounts,
 }: GroupPricingTableProps) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
@@ -492,23 +531,24 @@ function GroupPricingTable({
     buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
   )
 
-  useEffect(() => {
-    const incomingSignature = sourceGroupPricingSignature(
-      groupRatio,
-      userUsableGroups,
-      topupGroupRatio
-    )
-    setRows((currentRows) => {
-      if (groupPricingSignature(currentRows) === incomingSignature) {
-        return currentRows
-      }
-      return buildGroupPricingRows(
+  const incomingSignature = useMemo(
+    () =>
+      sourceGroupPricingSignature(
         groupRatio,
         userUsableGroups,
         topupGroupRatio
+      ),
+    [groupRatio, userUsableGroups, topupGroupRatio]
+  )
+  const [previousSignature, setPreviousSignature] = useState(incomingSignature)
+  if (previousSignature !== incomingSignature) {
+    setPreviousSignature(incomingSignature)
+    if (groupPricingSignature(rows) !== incomingSignature) {
+      setRows(
+        buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
       )
-    })
-  }, [groupRatio, userUsableGroups, topupGroupRatio])
+    }
+  }
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
@@ -744,27 +784,79 @@ function GroupPricingTable({
                 header: t('Actions'),
                 className: 'text-right',
                 cellClassName: 'text-right',
-                cell: (row) => (
-                  <div className='flex justify-end gap-1'>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      onClick={() => onShowDetail(row.name.trim())}
-                      disabled={!row.name.trim()}
-                      aria-label={t('Details')}
-                    >
-                      <Info className='h-4 w-4' />
-                    </Button>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      onClick={() => removeRow(row._id)}
-                      aria-label={t('Delete')}
-                    >
-                      <Trash2 className='h-4 w-4' />
-                    </Button>
-                  </div>
-                ),
+                cell: (row) => {
+                  const trimmedName = row.name.trim()
+                  const isSavedGroup =
+                    Boolean(trimmedName) &&
+                    !duplicateNames.includes(trimmedName) &&
+                    Object.hasOwn(discountCounts, trimmedName)
+                  const discountCount = isSavedGroup
+                    ? (discountCounts[trimmedName] ?? 0)
+                    : 0
+                  const discountLabel =
+                    discountCount > 0
+                      ? t('Model Discounts ({{count}})', {
+                          count: discountCount,
+                        })
+                      : t('Model Discounts')
+                  const discountTooltip = isSavedGroup
+                    ? discountLabel
+                    : t(
+                        'Save group settings first to configure model discounts'
+                      )
+
+                  return (
+                    <TooltipProvider>
+                      <div className='flex items-center justify-end gap-1'>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={<span className='inline-flex' />}
+                          >
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='sm'
+                              className='gap-1'
+                              onClick={() => onManageDiscounts(trimmedName)}
+                              disabled={!isSavedGroup}
+                              aria-label={discountLabel}
+                            >
+                              <Percent className='h-4 w-4' aria-hidden='true' />
+                              {isSavedGroup && discountCount > 0 && (
+                                <Badge
+                                  variant='secondary'
+                                  className='h-5 min-w-5 justify-center px-1.5 font-mono text-xs tabular-nums'
+                                >
+                                  {discountCount}
+                                </Badge>
+                              )}
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{discountTooltip}</TooltipContent>
+                        </Tooltip>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          onClick={() => onShowDetail(trimmedName)}
+                          disabled={!trimmedName}
+                          aria-label={t('Details')}
+                        >
+                          <Info className='h-4 w-4' aria-hidden='true' />
+                        </Button>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          onClick={() => removeRow(row._id)}
+                          aria-label={t('Delete')}
+                        >
+                          <Trash2 className='h-4 w-4' aria-hidden='true' />
+                        </Button>
+                      </div>
+                    </TooltipProvider>
+                  )
+                },
               },
             ]}
           />
@@ -1124,15 +1216,17 @@ function GroupOverrideRules({
         </div>
       </Dialog>
 
-      <GroupOverrideDialog
-        open={overrideDialogOpen}
-        onOpenChange={setOverrideDialogOpen}
-        onSave={handleOverrideSave}
-        editData={overrideEditData}
-        userGroup={overrideUserGroup}
-        groupOptions={registryNames}
-        baseRatioByName={baseRatioByName}
-      />
+      {overrideDialogOpen && (
+        <GroupOverrideDialog
+          open={overrideDialogOpen}
+          onOpenChange={setOverrideDialogOpen}
+          onSave={handleOverrideSave}
+          editData={overrideEditData}
+          userGroup={overrideUserGroup}
+          groupOptions={registryNames}
+          baseRatioByName={baseRatioByName}
+        />
+      )}
     </Card>
   )
 }
@@ -1157,19 +1251,10 @@ function GroupOverrideDialog({
   baseRatioByName,
 }: GroupOverrideDialogProps) {
   const { t } = useTranslation()
-  const [targetGroup, setTargetGroup] = useState<string | null>(null)
-  const [ratio, setRatio] = useState('')
-
-  useEffect(() => {
-    if (!open) {
-      setTargetGroup(null)
-      setRatio('')
-      return
-    }
-
-    setTargetGroup(editData?.targetGroup ?? null)
-    setRatio(editData ? String(editData.ratio) : '')
-  }, [editData, open])
+  const [targetGroup, setTargetGroup] = useState<string | null>(
+    editData?.targetGroup ?? null
+  )
+  const [ratio, setRatio] = useState(editData ? String(editData.ratio) : '')
 
   const baseRatio = targetGroup ? baseRatioByName.get(targetGroup) : undefined
 
@@ -1263,6 +1348,8 @@ type GroupDetailSheetProps = {
   groupGroupRatio: string
   autoGroups: string[]
   groupSpecialUsableGroup: string
+  discountCounts: Record<string, number>
+  onManageDiscounts: (groupName: string) => void
 }
 
 type VisibilityRule = {
@@ -1411,6 +1498,31 @@ function GroupDetailSheet(props: GroupDetailSheetProps) {
                       : t('Not included')}
                   </dd>
                 </div>
+                {name && Object.hasOwn(props.discountCounts, name) && (
+                  <div className='flex items-center justify-between gap-2'>
+                    <dt className='text-muted-foreground'>
+                      {t('Model Discounts')}
+                    </dt>
+                    <dd className='flex items-center gap-2 font-medium'>
+                      <span className='tabular-nums'>
+                        {props.discountCounts[name] ?? 0}
+                      </span>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        className='h-7 px-2 text-xs'
+                        onClick={() => props.onManageDiscounts(name)}
+                      >
+                        <Percent
+                          className='mr-1 h-3.5 w-3.5'
+                          aria-hidden='true'
+                        />
+                        {t('Configure')}
+                      </Button>
+                    </dd>
+                  </div>
+                )}
               </dl>
             </section>
 

@@ -76,6 +76,7 @@ import { cn } from '@/lib/utils'
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
 import {
+  formatLogModelDiscount,
   parseLogOther,
   getParamOverrideActionLabel,
   parseAuditLine,
@@ -251,13 +252,11 @@ function BillingBreakdown(props: {
       value: `${formatRatio(effectiveGR)}x`,
     })
   }
-  if (
-    other.user_model_discount != null &&
-    Number.isFinite(other.user_model_discount)
-  ) {
+  const modelDiscount = formatLogModelDiscount(other, t)
+  if (modelDiscount) {
     rows.push({
-      label: t('Model Discount'),
-      value: `${String(other.user_model_discount)}x`,
+      label: modelDiscount.label,
+      value: modelDiscount.value,
     })
   }
 

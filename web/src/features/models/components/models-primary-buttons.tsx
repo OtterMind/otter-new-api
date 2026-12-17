@@ -83,6 +83,13 @@ export function ModelsPrimaryButtons() {
           {t('Model square order')}
         </Button>
       )}
+      <Button
+        onClick={() => setOpen('guest-display-group')}
+        variant='outline'
+        size='sm'
+      >
+        {t('Guest display group')}
+      </Button>
       {/* Create Model */}
       <Button onClick={handleCreateModel} size='sm'>
         <Plus className='h-4 w-4' />

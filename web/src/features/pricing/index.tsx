@@ -50,6 +50,7 @@ export function Pricing() {
     endpointMap,
     autoGroups,
     modelOrder,
+    guestReferencePrices,
     isLoading,
     priceRate,
     usdExchangeRate,
@@ -192,6 +193,13 @@ export function Pricing() {
                 'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
               )}
             </p>
+            {guestReferencePrices && (
+              <p className='text-muted-foreground mx-auto mt-3 max-w-2xl text-sm'>
+                {t(
+                  'Discounted prices are for reference. Sign in to see your account prices.'
+                )}
+              </p>
+            )}
             <SearchBar
               value={searchInput}
               onChange={setSearchInput}

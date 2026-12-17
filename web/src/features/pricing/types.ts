@@ -139,6 +139,7 @@ export type PricingData = {
   vendors: PricingVendor[]
   group_ratio: Record<string, number>
   usable_group: Record<string, { desc: string; ratio: number }>
+  guest_reference_prices?: boolean
   user_model_discounts?: Record<string, number>
   model_discount_sources?: Record<string, ModelDiscountSource>
   supported_endpoint: Record<string, string>

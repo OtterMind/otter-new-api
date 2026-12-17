@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { DescriptionDialog } from './dialogs/description-dialog'
+import { GuestDisplayGroupDialog } from './dialogs/guest-display-group-dialog'
 import { MissingModelsDialog } from './dialogs/missing-models-dialog'
 import { ModelSquareOrderDialog } from './dialogs/model-square-order-dialog'
 import { PrefillGroupManagement } from './dialogs/prefill-group-management'
@@ -73,6 +74,10 @@ export function ModelsDialogs() {
         open={open === 'sync-wizard'}
         onOpenChange={(v) => !v && setOpen(null)}
       />
+
+      {open === 'guest-display-group' && (
+        <GuestDisplayGroupDialog onClose={() => setOpen(null)} />
+      )}
 
       <ModelSquareOrderDialog
         open={open === 'model-square-order'}

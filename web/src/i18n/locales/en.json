@@ -7891,6 +7891,9 @@
     "Updated model discounts for group {{group}} (count: {{count}})": "Updated model discounts for group {{group}} (count: {{count}})",
     "Auto group does not support model discounts": "Auto group does not support model discounts",
     "Group name is too long (max {{max}} characters)": "Group name is too long (max {{max}} characters)",
-    "Group {{group}} does not exist": "Group {{group}} does not exist"
+    "Group {{group}} does not exist": "Group {{group}} does not exist",
+    "Guest display group": "Guest display group",
+    "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.": "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.",
+    "Discounted prices are for reference. Sign in to see your account prices.": "Discounted prices are for reference. Sign in to see your account prices."
   }
 }

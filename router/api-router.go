@@ -376,6 +376,8 @@ func SetApiRouter(router *gin.Engine) {
 		groupRoute.Use(middleware.AdminAuth())
 		{
 			groupRoute.GET("/", controller.GetGroups)
+			groupRoute.GET("/guest_display_group", controller.GetGuestDisplayGroup)
+			groupRoute.PUT("/guest_display_group", controller.UpdateGuestDisplayGroup)
 			groupRoute.GET("/model_discounts", controller.GetGroupModelDiscountsByAdmin)
 			groupRoute.PUT("/model_discounts", controller.UpdateGroupModelDiscountsByAdmin)
 			groupRoute.GET("/model_discounts/counts", controller.GetGroupModelDiscountCountsByAdmin)

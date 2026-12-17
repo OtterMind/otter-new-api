@@ -7891,6 +7891,9 @@
     "Updated model discounts for group {{group}} (count: {{count}})": "グループ {{group}} のモデル割引を更新しました（件数：{{count}}）",
     "Auto group does not support model discounts": "自動グループはモデル割引に対応していません",
     "Group name is too long (max {{max}} characters)": "グループ名が長すぎます（最大 {{max}} 文字）",
-    "Group {{group}} does not exist": "グループ {{group}} は存在しません"
+    "Group {{group}} does not exist": "グループ {{group}} は存在しません",
+    "Guest display group": "ゲスト向け表示グループ",
+    "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.": "未ログインの訪問者には、公開モデルに選択したグループの割引を表示します。アクセス権や実際の請求額は変わりません。",
+    "Discounted prices are for reference. Sign in to see your account prices.": "割引価格は参考価格です。ログインするとアカウントに適用される価格が表示されます。"
   }
 }

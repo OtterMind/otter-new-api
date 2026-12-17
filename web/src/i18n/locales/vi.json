@@ -7891,6 +7891,9 @@
     "Updated model discounts for group {{group}} (count: {{count}})": "Đã cập nhật chiết khấu mô hình cho nhóm {{group}} (số lượng: {{count}})",
     "Auto group does not support model discounts": "Nhóm tự động không hỗ trợ giảm giá theo mô hình",
     "Group name is too long (max {{max}} characters)": "Tên nhóm quá dài (tối đa {{max}} ký tự)",
-    "Group {{group}} does not exist": "Nhóm {{group}} không tồn tại"
+    "Group {{group}} does not exist": "Nhóm {{group}} không tồn tại",
+    "Guest display group": "Nhóm hiển thị cho khách",
+    "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.": "Hiển thị mức giảm giá của nhóm đã chọn cho các mô hình công khai khi khách chưa đăng nhập. Quyền truy cập và việc tính phí không thay đổi.",
+    "Discounted prices are for reference. Sign in to see your account prices.": "Giá đã giảm chỉ để tham khảo. Đăng nhập để xem giá áp dụng cho tài khoản của bạn."
   }
 }

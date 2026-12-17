@@ -197,6 +197,8 @@ func TestModelDiscountRoutesRequireAdminSession(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/api/user/123/model_discounts"},
 		{http.MethodPut, "/api/user/123/model_discounts"},
+		{http.MethodGet, "/api/group/guest_display_group"},
+		{http.MethodPut, "/api/group/guest_display_group"},
 		{http.MethodGet, "/api/group/model_discounts?group=default"},
 		{http.MethodPut, "/api/group/model_discounts"},
 		{http.MethodGet, "/api/group/model_discounts/counts"},

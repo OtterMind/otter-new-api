@@ -7891,6 +7891,9 @@
     "Updated model discounts for group {{group}} (count: {{count}})": "已更新分组 {{group}} 的模型折扣（数量：{{count}}）",
     "Auto group does not support model discounts": "自动分组不支持模型折扣",
     "Group name is too long (max {{max}} characters)": "分组名过长（最多 {{max}} 个字符）",
-    "Group {{group}} does not exist": "分组 {{group}} 不存在"
+    "Group {{group}} does not exist": "分组 {{group}} 不存在",
+    "Guest display group": "访客展示分组",
+    "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.": "未登录访客查看公开模型时，显示所选分组的模型折扣。此设置不改变模型访问权限或实际扣费。",
+    "Discounted prices are for reference. Sign in to see your account prices.": "折后价仅供参考，登录后可查看你账号的实际价格。"
   }
 }

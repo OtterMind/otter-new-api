@@ -86,6 +86,48 @@ describe('Pricing and log model discount source display', () => {
     useAuthStore.getState().auth.reset('complete')
   })
 
+  it('replaces guest reference prices after signing in', async () => {
+    const catalog = {
+      success: true,
+      data: [
+        {
+          id: 1,
+          model_name: 'shared',
+          quota_type: 0,
+          model_ratio: 1,
+          completion_ratio: 1,
+          enable_groups: ['default'],
+        },
+      ],
+      vendors: [],
+      group_ratio: { default: 1 },
+      usable_group: { default: { desc: 'Default', ratio: 1 } },
+      supported_endpoint: {},
+      auto_groups: [],
+    }
+    vi.mocked(getPricing)
+      .mockResolvedValueOnce({
+        ...catalog,
+        guest_reference_prices: true,
+        user_model_discounts: { shared: 0.8 },
+        model_discount_sources: { shared: 'group' },
+      })
+      .mockResolvedValueOnce(catalog)
+    const { result } = renderHook(() => usePricingData(), {
+      wrapper: createWrapper(new QueryClient()),
+    })
+    await waitFor(() => expect(result.current.guestReferencePrices).toBe(true))
+    expect(result.current.models[0].user_model_discount).toBe(0.8)
+    act(() =>
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 7, username: 'alice', role: 1, group: 'default' })
+    )
+    await waitFor(() => expect(result.current.models).toHaveLength(1))
+    await waitFor(() => expect(result.current.guestReferencePrices).toBe(false))
+    expect(result.current.models[0].user_model_discount).toBeUndefined()
+  })
+
   it('keys pricing query by user.group and maps model_discount_sources', async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },

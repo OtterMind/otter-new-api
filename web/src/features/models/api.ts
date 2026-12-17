@@ -43,6 +43,27 @@ import type {
 // Model CRUD Operations
 // ============================================================================
 
+type GuestDisplayGroupResponse = {
+  success: boolean
+  message?: string
+  data: string
+}
+
+export async function getGuestDisplayGroup() {
+  const res = await api.get<GuestDisplayGroupResponse>(
+    '/api/group/guest_display_group'
+  )
+  return res.data
+}
+
+export async function updateGuestDisplayGroup(group: string) {
+  const res = await api.put<GuestDisplayGroupResponse>(
+    '/api/group/guest_display_group',
+    { group }
+  )
+  return res.data
+}
+
 /**
  * Get paginated list of models
  */

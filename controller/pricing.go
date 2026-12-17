@@ -59,28 +59,34 @@ func GetPricing(c *gin.Context) {
 
 	userModelDiscounts := make(map[string]float64)
 	modelDiscountSources := make(map[string]string)
-	if userId := c.GetInt("id"); userId > 0 {
-		now := common.GetTimestamp()
-		userDiscounts, err := model.GetUserModelDiscountMapAt(userId, now)
+	// A guest can preview a group's model discounts without inheriting
+	// its model visibility, routing choices, or group-specific ratios.
+	userID := c.GetInt("id")
+	discountGroup := userGroup
+	now := common.GetTimestamp()
+	var userDiscounts map[string]float64
+	var err error
+	if userID > 0 {
+		userDiscounts, err = model.GetUserModelDiscountMapAt(userID, now)
 		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
-		var groupDiscounts map[string]float64
-		if userGroup != "" {
-			groupDiscounts, err = model.GetGroupModelDiscountMapAt(userGroup, now)
-			if err != nil {
-				common.ApiError(c, err)
-				return
-			}
-		}
-		if len(userDiscounts) > 0 || len(groupDiscounts) > 0 {
-			for _, item := range pricing {
-				resolved := model.MatchEffectiveModelDiscount(userDiscounts, groupDiscounts, userGroup, item.ModelName, helper.ResolveBillingModelName(item.ModelName))
-				if resolved.Matched {
-					userModelDiscounts[item.ModelName] = resolved.Discount
-					modelDiscountSources[item.ModelName] = resolved.Source
-				}
+	} else {
+		discountGroup = model.GuestDisplayGroup()
+	}
+	groupDiscounts, err := model.GetGroupModelDiscountMapAt(discountGroup, now)
+	if err != nil {
+		common.SysError(common.LogText("failed to load group model discounts (group=%s): %s", discountGroup, err.Error()))
+		common.ApiErrorT(c, "Failed to load model pricing")
+		return
+	}
+	if len(userDiscounts) > 0 || len(groupDiscounts) > 0 {
+		for _, item := range pricing {
+			resolved := model.MatchEffectiveModelDiscount(userDiscounts, groupDiscounts, discountGroup, item.ModelName, helper.ResolveBillingModelName(item.ModelName))
+			if resolved.Matched {
+				userModelDiscounts[item.ModelName] = resolved.Discount
+				modelDiscountSources[item.ModelName] = resolved.Source
 			}
 		}
 	}
@@ -93,6 +99,7 @@ func GetPricing(c *gin.Context) {
 		"usable_group":           usableGroup,
 		"user_model_discounts":   userModelDiscounts,
 		"model_discount_sources": modelDiscountSources,
+		"guest_reference_prices": userID <= 0 && len(userModelDiscounts) > 0,
 		"supported_endpoint":     model.GetSupportedEndpointMap(),
 		"auto_groups":            service.GetUserAutoGroup(userGroup),
 		"model_order":            service.BuildModelSquareOrder(pricing),

@@ -43,6 +43,7 @@ type DialogType =
   | 'sync-wizard'
   | 'prefill-groups'
   | 'model-square-order'
+  | 'guest-display-group'
   | 'description'
   | null
 

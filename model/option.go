@@ -236,7 +236,19 @@ func SyncOptions(frequency int) {
 	}
 }
 
+const GuestDisplayGroupOption = "GuestDisplayGroup"
+
+// GuestDisplayGroup selects a discount reference for the public catalog only.
+func GuestDisplayGroup() string {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return common.OptionMap[GuestDisplayGroupOption]
+}
+
 func validateOptionValue(key string, value string) error {
+	if key == GuestDisplayGroupOption && value != "" {
+		return validateDiscountGroup(value)
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}

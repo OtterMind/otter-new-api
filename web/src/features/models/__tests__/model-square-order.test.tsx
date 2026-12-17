@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
+import { GuestDisplayGroupDialog } from '../components/dialogs/guest-display-group-dialog'
 import { ModelSquareOrderDialog } from '../components/dialogs/model-square-order-dialog'
 
 function mockApi(
@@ -226,4 +227,49 @@ describe('model square order dialog', () => {
       await screen.findByText('No usage data, so models are ordered by name.')
     ).toBeVisible()
   })
+})
+
+describe('guest display group', () => {
+  it.each([
+    ['', 'default', 'default'],
+    ['default', 'Disabled', ''],
+  ])(
+    'changes the saved group from "%s" to "%s" only on save',
+    async (initial, label, expected) => {
+      vi.spyOn(api, 'get').mockImplementation(async (url: string) => ({
+        data: {
+          success: true,
+          data: url === '/api/group/' ? ['auto', 'default', 'vip'] : initial,
+        },
+      }))
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue({ data: { success: true, data: expected } })
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <GuestDisplayGroupDialog onClose={onClose} />
+        </QueryClientProvider>
+      )
+      const group = screen.getByRole('combobox', {
+        name: 'Guest display group',
+      })
+      await waitFor(() => expect(group).toBeEnabled())
+      expect(group).toHaveValue(initial || 'Disabled')
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+      await user.click(group)
+      const option = await screen.findByRole('option', { name: label })
+      expect(
+        screen.queryByRole('option', { name: 'auto' })
+      ).not.toBeInTheDocument()
+      await user.click(option)
+      expect(put).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+      expect(put).toHaveBeenCalledWith('/api/group/guest_display_group', {
+        group: expected,
+      })
+    }
+  )
 })

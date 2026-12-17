@@ -33,7 +33,7 @@ export function usePricingData(enabled = true) {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: userId ? ['pricing', userId, userGroup] : ['pricing'],
     queryFn: async () => requireServerSuccess(await getPricing()),
-    staleTime: userId ? 0 : 5 * 60 * 1000,
+    staleTime: 0,
     enabled,
   })
 
@@ -71,6 +71,7 @@ export function usePricingData(enabled = true) {
 
   return {
     models,
+    guestReferencePrices: !userId && data?.guest_reference_prices === true,
     vendors: data?.vendors ?? [],
     groupRatio: data?.group_ratio ?? {},
     usableGroup: data?.usable_group ?? {},

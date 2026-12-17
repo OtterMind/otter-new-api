@@ -67,3 +67,23 @@ func GetGroupModelDiscountCountsByAdmin(c *gin.Context) {
 		"data":    counts,
 	})
 }
+
+func GetGuestDisplayGroup(c *gin.Context) {
+	common.ApiSuccess(c, model.GuestDisplayGroup())
+}
+
+func UpdateGuestDisplayGroup(c *gin.Context) {
+	var req struct {
+		Group *string `json:"group"`
+	}
+	if err := common.DecodeJsonBody(c.Request.Body, &req); err != nil || req.Group == nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := model.UpdateOptionsBulk(map[string]string{model.GuestDisplayGroupOption: *req.Group}); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAudit(c, "option.update", map[string]any{"key": model.GuestDisplayGroupOption, "group": *req.Group})
+	common.ApiSuccess(c, *req.Group)
+}

@@ -259,6 +259,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 
 	// router/api-router.go: /api/group, /api/prefill_group
 	"GET /api/group/":                       accessTokenScopeRule("group:read"),
+	"GET /api/group/guest_display_group":    accessTokenSessionRule,
+	"PUT /api/group/guest_display_group":    accessTokenSessionRule,
 	"GET /api/group/model_discounts":        accessTokenSessionRule,
 	"PUT /api/group/model_discounts":        accessTokenSessionRule,
 	"GET /api/group/model_discounts/counts": accessTokenSessionRule,

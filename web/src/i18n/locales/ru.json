@@ -7891,6 +7891,9 @@
     "Updated model discounts for group {{group}} (count: {{count}})": "Обновлены скидки моделей для группы {{group}} (количество: {{count}})",
     "Auto group does not support model discounts": "Автоматическая группа не поддерживает скидки на модели",
     "Group name is too long (max {{max}} characters)": "Слишком длинное название группы (не более {{max}} символов)",
-    "Group {{group}} does not exist": "Группа {{group}} не существует"
+    "Group {{group}} does not exist": "Группа {{group}} не существует",
+    "Guest display group": "Группа цен для гостей",
+    "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.": "Показывать гостям скидки выбранной группы на общедоступные модели. Права доступа и списания не меняются.",
+    "Discounted prices are for reference. Sign in to see your account prices.": "Цены со скидкой указаны для справки. Войдите, чтобы увидеть цены своего аккаунта."
   }
 }

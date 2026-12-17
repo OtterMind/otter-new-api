@@ -7891,6 +7891,9 @@
     "Updated model discounts for group {{group}} (count: {{count}})": "Remises modèles mises à jour pour le groupe {{group}} (nombre : {{count}})",
     "Auto group does not support model discounts": "Le groupe automatique ne prend pas en charge les remises par modèle",
     "Group name is too long (max {{max}} characters)": "Le nom du groupe est trop long ({{max}} caractères maximum)",
-    "Group {{group}} does not exist": "Le groupe {{group}} n’existe pas"
+    "Group {{group}} does not exist": "Le groupe {{group}} n’existe pas",
+    "Guest display group": "Groupe de référence des visiteurs",
+    "Show the selected group’s model discounts on public models for signed-out visitors. This does not change access or billing.": "Afficher les remises du groupe sélectionné sur les modèles publics pour les visiteurs non connectés. Les accès et la facturation restent inchangés.",
+    "Discounted prices are for reference. Sign in to see your account prices.": "Les prix remisés sont indicatifs. Connectez-vous pour consulter vos tarifs."
   }
 }

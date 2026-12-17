@@ -218,7 +218,7 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			model.InvalidatePricingCache()
 			t.Cleanup(model.InvalidatePricingCache)
 
-			require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}, &model.GroupModelDiscountSet{}))
+			require.NoError(t, db.AutoMigrate(&model.UserModelDiscount{}, &model.GroupModelDiscountSet{}, &model.SystemTask{}, &model.QuotaData{}))
 			require.NoError(t, db.Create(&[]model.UserModelDiscount{
 				{UserId: 42, ModelName: "sh*", Discount: 0},
 				{UserId: 42, ModelName: "private-only", Discount: 0.4},
@@ -228,37 +228,82 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 				{ModelName: "private-only", Discount: 0.25},
 			})
 			require.NoError(t, err)
-			for _, id := range []int{42, 0, 43} {
+			_, err = model.ReplaceGroupModelDiscounts("internal", []model.UserModelDiscountInput{
+				{ModelName: "sh*", Discount: 0.6, Remark: "private terms"},
+				{ModelName: "wildcard", Discount: 0},
+				{ModelName: "private-only", Discount: 0.1},
+			})
+			require.NoError(t, err)
+			const guestPath = "/api/group/guest_display_group"
+			saveGroup := func(body any, wantSuccess bool) {
+				var response struct {
+					Success bool `json:"success"`
+				}
+				modelManagementRequest(t, UpdateGuestDisplayGroup, http.MethodPut, guestPath, body, &response)
+				require.Equal(t, wantSuccess, response.Success)
+			}
+			type prices struct {
+				Success   bool               `json:"success"`
+				Data      []model.Pricing    `json:"data"`
+				Discounts map[string]float64 `json:"user_model_discounts"`
+				Sources   map[string]string  `json:"model_discount_sources"`
+				Reference bool               `json:"guest_reference_prices"`
+				Ratios    map[string]float64 `json:"group_ratio"`
+				Usable    map[string]string  `json:"usable_group"`
+			}
+			readPrices := func(id int) prices {
 				recorder := httptest.NewRecorder()
 				ctx, _ := gin.CreateTestContext(recorder)
-				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
-				ctx.Set("id", id)
-				common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
-				GetPricing(ctx)
-				var response struct {
-					Success   bool               `json:"success"`
-					Discounts map[string]float64 `json:"user_model_discounts"`
-					Sources   map[string]string  `json:"model_discount_sources"`
+				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing?group=internal", nil)
+				if id > 0 {
+					ctx.Set("id", id)
+					common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 				}
+				GetPricing(ctx)
+				var response prices
 				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 				require.True(t, response.Success)
-				switch id {
-				case 42:
-					assert.Equal(t, map[string]float64{"shared": 0}, response.Discounts)
-					assert.Equal(t, map[string]string{"shared": "user"}, response.Sources)
-				case 43:
-					assert.Equal(t, map[string]float64{"shared": 0.75}, response.Discounts)
-					assert.Equal(t, map[string]string{"shared": "group"}, response.Sources)
-				default:
-					assert.Empty(t, response.Sources)
-					assert.Empty(t, response.Discounts)
-				}
+				assert.NotContains(t, recorder.Body.String(), "private terms")
+				return response
 			}
-
-			guest := pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", ""))
+			before := readPrices(0)
+			assert.Empty(t, before.Discounts)
+			assert.Empty(t, before.Sources)
+			assert.False(t, before.Reference)
+			saveGroup(gin.H{"group": "internal"}, true)
+			for _, invalid := range []any{gin.H{}, gin.H{"group": nil}, gin.H{"group": "auto"}, gin.H{"group": "missing"}} {
+				saveGroup(invalid, false)
+			}
+			var selected struct {
+				Data string `json:"data"`
+			}
+			modelManagementRequest(t, GetGuestDisplayGroup, http.MethodGet, guestPath, nil, &selected)
+			require.Equal(t, "internal", selected.Data)
+			var persisted model.Option
+			require.NoError(t, db.First(&persisted, &model.Option{Key: model.GuestDisplayGroupOption}).Error)
+			assert.Equal(t, "internal", persisted.Value)
+			preview := readPrices(0)
+			assert.True(t, preview.Reference)
+			assert.Equal(t, map[string]float64{"shared": 0.6, "wildcard": 0}, preview.Discounts)
+			assert.Equal(t, map[string]string{"shared": "group", "wildcard": "group"}, preview.Sources)
+			assert.Equal(t, before.Usable, preview.Usable)
+			assert.Equal(t, before.Ratios, preview.Ratios)
+			guest := pricingByModelName(preview.Data)
 			assert.Equal(t, []string{"default"}, guest["shared"].EnableGroup)
 			assert.Equal(t, []string{"all"}, guest["wildcard"].EnableGroup)
 			assert.NotContains(t, guest, "private-only")
+			personal := readPrices(42)
+			assert.False(t, personal.Reference)
+			assert.Equal(t, map[string]float64{"shared": 0}, personal.Discounts)
+			assert.Equal(t, map[string]string{"shared": "user"}, personal.Sources)
+			account := readPrices(43)
+			assert.False(t, account.Reference)
+			assert.Equal(t, map[string]float64{"shared": 0.75}, account.Discounts)
+			assert.Equal(t, map[string]string{"shared": "group"}, account.Sources)
+			saveGroup(gin.H{"group": "default"}, true)
+			assert.Equal(t, account.Discounts, readPrices(0).Discounts)
+			saveGroup(gin.H{"group": ""}, true)
+			assert.Empty(t, readPrices(0).Discounts)
 			member := pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", "internal"))
 			assert.ElementsMatch(t, []string{"default", "internal"}, member["shared"].EnableGroup)
 			assert.Equal(t, []string{"internal"}, member["private-only"].EnableGroup)

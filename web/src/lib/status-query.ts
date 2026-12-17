@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
 import { getStatus } from '@/lib/api'
-import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+import { siteBrand } from '@/lib/site-brand'
 import {
   useSystemConfigStore,
   type CurrencyConfig,
@@ -92,8 +92,7 @@ export function mapStatusDataToConfig(
   }
 
   return {
-    systemName: (data.system_name as string | undefined) || DEFAULT_SYSTEM_NAME,
-    logo: (data.logo as string | undefined) || DEFAULT_LOGO,
+    ...siteBrand(data.system_name, data.logo),
     footerHtml: data.footer_html as string | undefined,
     demoSiteEnabled: data.demo_site_enabled as boolean | undefined,
     displayTokenStatEnabled: data.display_token_stat_enabled as
@@ -103,12 +102,20 @@ export function mapStatusDataToConfig(
   }
 }
 
+function withSiteBrand(data: StatusData): StatusData {
+  const brand = siteBrand(data.system_name, data.logo)
+  return { ...data, system_name: brand.systemName, logo: brand.logo }
+}
+
 /** Read the last known status from localStorage (survives reload, may be stale). */
 export function readCachedStatus(): StatusData | null {
   try {
     if (typeof window === 'undefined') return null
     const raw = window.localStorage.getItem(STATUS_STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as StatusData) : null
+    const data = raw ? JSON.parse(raw) : null
+    return data && typeof data === 'object' && !Array.isArray(data)
+      ? withSiteBrand(data)
+      : null
   } catch {
     return null
   }
@@ -132,7 +139,8 @@ function writeCachedStatus(status: StatusData | null): void {
  * and writing the localStorage snapshot — so consumers never repeat either one.
  */
 async function fetchStatus(): Promise<StatusData | null> {
-  const status = (await getStatus()) as StatusData | null
+  const data = await getStatus()
+  const status = data ? withSiteBrand(data) : null
 
   if (status) {
     try {

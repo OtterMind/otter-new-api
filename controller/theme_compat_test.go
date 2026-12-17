@@ -45,3 +45,31 @@ func TestGetStatusAdvertisesDefaultDashboard(t *testing.T) {
 	assert.True(t, payload.Success)
 	assert.Equal(t, "default", payload.Data["theme"])
 }
+
+func TestStatusSiteBranding(t *testing.T) {
+	oldName, oldLogo := common.SystemName, common.Logo
+	t.Cleanup(func() { common.SystemName, common.Logo = oldName, oldLogo })
+
+	for _, tc := range []struct {
+		name, systemName, logo, wantName, wantLogo string
+	}{
+		{"default installation", "New API", "", "Nubase", "/landing/assets/nubase-mark.webp"},
+		{"legacy asset", "Nubase", "/logo.png", "Nubase", "/landing/assets/nubase-mark.webp"},
+		{"configured brand", "Partner", "https://example.org/mark.svg", "Partner", "https://example.org/mark.svg"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common.SystemName, common.Logo = tc.systemName, tc.logo
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/status", nil)
+			GetStatus(ctx)
+
+			var result struct {
+				Data map[string]any `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.Equal(t, tc.wantName, result.Data["system_name"])
+			assert.Equal(t, tc.wantLogo, result.Data["logo"])
+		})
+	}
+}

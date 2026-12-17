@@ -23,13 +23,16 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
+import { applyFaviconToDom } from '@/lib/dom-utils'
 import {
   getModuleAccessForGuard,
   type HeaderNavModule,
 } from '@/lib/nav-modules'
 import {
   STATUS_QUERY_KEY,
+  STATUS_STORAGE_KEY,
   ensureStatus,
+  readCachedStatus,
   statusQueryOptions,
 } from '@/lib/status-query'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -87,6 +90,98 @@ afterEach(() => {
   apiClient.get = originalGet
   window.localStorage.clear()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+})
+
+describe('site branding', () => {
+  const mark = '/landing/assets/nubase-mark.webp'
+
+  test('uses the landing brand before the first status request', () => {
+    expect(useSystemConfigStore.getState().config).toMatchObject({
+      systemName: 'Nubase',
+      logo: mark,
+    })
+  })
+
+  test('does not flash the legacy name and logo from a previous visit', () => {
+    window.localStorage.setItem(
+      STATUS_STORAGE_KEY,
+      JSON.stringify({ system_name: 'New API', logo: '/logo.png' })
+    )
+    expect(readCachedStatus()).toMatchObject({
+      system_name: 'Nubase',
+      logo: mark,
+    })
+  })
+
+  test('rehydrates old system settings without using the cached logo path', async () => {
+    window.localStorage.setItem(
+      'system-config-storage',
+      JSON.stringify({
+        version: 0,
+        state: {
+          config: {
+            systemName: 'New API',
+            logo: '/logo.png',
+            footerHtml: 'test',
+          },
+          loadedLogoUrl: '/logo.png',
+        },
+      })
+    )
+    await useSystemConfigStore.persist.rehydrate()
+    expect(useSystemConfigStore.getState().config).toMatchObject({
+      systemName: 'Nubase',
+      logo: mark,
+      footerHtml: 'test',
+    })
+  })
+
+  test('uses the landing favicon for the site mark and keeps custom icons', () => {
+    const link = document.createElement('link')
+    link.rel = 'icon'
+    link.href = '/favicon.ico'
+    document.head.appendChild(link)
+    try {
+      applyFaviconToDom(mark)
+      expect(document.querySelector('link[rel="icon"]')).toHaveAttribute(
+        'href',
+        '/landing/assets/nubase-favicon.png'
+      )
+      applyFaviconToDom('/custom.png')
+      expect(document.querySelector('link[rel="icon"]')).toHaveAttribute(
+        'href',
+        '/custom.png'
+      )
+    } finally {
+      document
+        .querySelectorAll('link[rel="icon"]')
+        .forEach((icon) => icon.remove())
+    }
+  })
+
+  test('keeps the visible brand when an older server returns defaults', async () => {
+    stubStatusEndpoint('New API')
+    const status = await ensureStatus(createQueryClient())
+    expect(status).toMatchObject({ system_name: 'Nubase', logo: mark })
+    expect(useSystemConfigStore.getState().config).toMatchObject({
+      systemName: 'Nubase',
+      logo: mark,
+    })
+  })
+
+  test('keeps a custom site name and logo through refresh and cache reads', async () => {
+    const data = {
+      system_name: 'Partner',
+      logo: 'https://example.org/mark.svg',
+    }
+    apiClient.get = async () => ({ data: { success: true, data } })
+    await ensureStatus(createQueryClient())
+    expect(readCachedStatus()).toEqual(data)
+    expect(useSystemConfigStore.getState().config).toMatchObject({
+      systemName: 'Partner',
+      logo: data.logo,
+    })
+  })
 })
 
 describe('shared status query deduplication', () => {

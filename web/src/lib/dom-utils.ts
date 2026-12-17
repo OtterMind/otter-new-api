@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export function applyFaviconToDom(url: string) {
+import { SITE_FAVICON, SITE_MARK } from '@/lib/site-brand'
+
+export function applyFaviconToDom(logo: string) {
+  const url = logo === SITE_MARK ? SITE_FAVICON : logo
   if (typeof document === 'undefined' || !url) return
   try {
     const next = new URL(url, window.location.href).href

@@ -49,6 +49,16 @@ func GetStatus(c *gin.Context) {
 
 	legalSetting := system_setting.GetLegalSettings()
 
+	// Resolve the public site identity without changing the project identity,
+	// stored settings, or the issuer used by authentication and mail.
+	siteName, siteLogo := common.SystemName, common.Logo
+	if siteName == "" || siteName == "New API" {
+		siteName = "Nubase"
+	}
+	if siteLogo == "" || siteLogo == "/logo.png" {
+		siteLogo = "/landing/assets/nubase-mark.webp"
+	}
+
 	data := gin.H{
 		"version":                     common.Version,
 		"start_time":                  common.StartTime,
@@ -64,8 +74,8 @@ func GetStatus(c *gin.Context) {
 		"telegram_oauth_configured":   oauth.TelegramConfigurationError() == nil,
 		"telegram_bot_name":           common.TelegramBotName,
 		"theme":                       "default",
-		"system_name":                 common.SystemName,
-		"logo":                        common.Logo,
+		"system_name":                 siteName,
+		"logo":                        siteLogo,
 		"footer_html":                 common.Footer,
 		"wechat_qrcode":               common.WeChatAccountQRCodeImageURL,
 		"wechat_login":                common.WeChatAuthEnabled,

@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>大模型 API 接入平台｜统一调用 DeepSeek、通义千问与更多模型 - Nubase</title>
+  <meta name="description" content="用 Nubase 的统一大模型 API 接入 DeepSeek、通义千问、Kimi 等模型。按任务浏览模型，在三步指南中获取 API Key、配置接口地址并发送第一条请求。">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="大模型 API 接入平台｜统一调用 DeepSeek、通义千问与更多模型 - Nubase">
+  <meta property="og:description" content="浏览 Nubase 的模型目录，找到适合任务的模型，并用三步指南完成第一次接入。">
+  <link rel="icon" type="image/png" href="/landing/assets/nubase-favicon.png">
+  <link rel="stylesheet" href="/landing/styles.css">
+  <link rel="stylesheet" href="/landing/model-covers.css">
+  <script src="/landing/header.js" defer></script>
+  <script src="/landing/main.js" defer></script>
+  <link rel="stylesheet" href="/landing/footer.css">
+  <script type="module" src="/landing/footer.js"></script>
+  <script src="/landing/particles.js" defer></script>
+<script id="ui-strings" type="application/json">{"count": "找到 {n} 个模型", "none": "没有找到匹配的模型", "captions": ["cURL 请求", "JSON 响应", "通用日志"], "failed": "复制失败，请选择文字后手动复制。", "copiedCurl": "已复制 cURL 示例", "copied": "已复制", "copy": "复制示例"}</script></head>
+<body id="top">
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"></path></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"></path></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 7c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V6c-3-1-6-1-9 1Zm0 0v13"></path></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15a8 8 0 0 1-11-11 9 9 0 1 0 11 11Z"></path></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"></path></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"></path></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"></circle><path d="m16 16 4 4"></path></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15v-3m5 3V9m5 6V6"></path></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="4"></circle><path d="m11 12 8 8m-3-3 3-3m-1 5 3-3"></path></symbol>
+    <symbol id="i-agent" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"></rect><path d="M12 7V3m-5 9v2m10-2v2m-8 3h6M2 12v4m20-4v4"></path></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4L12 2Z"></path></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 4H6a2 2 0 0 0-2 2v10"></path></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"></path></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
+  </svg>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/"><img src="/landing/assets/nubase-mark.webp" alt="" width="28" height="28"><span>Nubase</span></a>
+      <div class="header-controls">
+        <nav class="desktop-nav" aria-label="主导航">
+          <a href="/" aria-current="page">主页</a>
+          <a href="/dashboard">控制台</a>
+          <a href="/pricing">模型广场</a>
+          <a href="/docs/zh-CN/" target="_blank" rel="noopener">文档</a>
+          <a href="/about">关于</a>
+        </nav>
+        <div class="header-tools">
+          <details class="header-menu">
+            <summary aria-label="切换主题"><svg class="icon theme-icon"><use href="#i-sun"></use></svg></summary>
+            <div class="popover">
+              <button type="button" data-theme-choice="light">浅色</button>
+              <button type="button" data-theme-choice="dark">深色</button>
+              <button type="button" data-theme-choice="system">跟随系统</button>
+            </div>
+          </details>
+          <details class="header-menu desktop-tool">
+            <summary aria-label="公告"><svg class="icon"><use href="#i-bell"></use></svg></summary>
+            <div class="popover notice-popover"><strong>公告</strong><p data-notice>正在加载…</p></div>
+          </details>
+          <a class="header-contact" href="/contact">联系我们</a>
+          <a class="header-login" href="/sign-in">登录</a>
+          <details class="header-menu mobile-menu">
+            <summary aria-label="打开菜单"><svg class="icon"><use href="#i-menu"></use></svg></summary>
+            <nav class="popover" aria-label="移动端主导航">
+              <a href="/" aria-current="page">主页</a>
+              <a href="/dashboard">控制台</a>
+              <a href="/pricing">模型广场</a>
+              <a href="/docs/zh-CN/" target="_blank" rel="noopener">文档</a>
+              <a href="/about">关于</a>
+              <a href="/sign-in">登录</a>
+            </nav>
+          </details>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-heading">
+      <canvas class="hero-particles" aria-hidden="true"></canvas>
+      <div class="container hero-layout">
+        <div class="hero-copy">
+          <h1 id="hero-heading">大模型 API</h1>
+          <p class="hero-headline"><span class="gradient-text">一个接口，多种模型</span></p>
+          <p class="hero-description">通过 Nubase 的统一 API 调用 DeepSeek、通义千问、Kimi 等模型，为你的应用接入对话、图像、视频和语音能力。</p>
+          <div class="actions">
+            <a class="button button-primary" href="/keys">获取 API Key</a>
+            <a class="button button-secondary" href="/pricing">查看定价</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="providers" aria-label="模型供应商">
+      <div class="provider-strip">
+        <a href="#models" data-provider="deepseek" aria-label="DeepSeek"><img src="/landing/assets/deepseek.svg" alt=""><img class="wordmark" src="/landing/assets/wordmarks/deepseek.svg" alt=""></a>
+        <a href="#models" data-provider="qwen" aria-label="通义千问"><img src="/landing/assets/qwen.svg" alt=""><img class="wordmark" src="/landing/assets/wordmarks/qwen.svg" alt=""></a>
+        <a href="#models" data-provider="moonshot" aria-label="Moonshot AI"><img src="/landing/assets/moonshot.svg" alt=""><img class="wordmark" src="/landing/assets/wordmarks/moonshot.svg" alt=""></a>
+        <a href="#models" data-provider="zhipu" aria-label="智谱 AI"><img src="/landing/assets/zhipu.svg" alt=""><img class="wordmark" src="/landing/assets/wordmarks/zhipu.svg" alt=""></a>
+        <a href="#models" data-provider="minimax" aria-label="MiniMax"><img src="/landing/assets/minimax.svg" alt=""><img class="wordmark" src="/landing/assets/wordmarks/minimax.svg" alt=""></a>
+        <a href="#models" data-provider="wan" aria-label="Wan"><span class="provider-name">Wan</span></a>
+      </div>
+    </section>
+    <section class="section models-section" id="models" aria-labelledby="models-heading">
+      <div class="container">
+        <div class="section-head center-head">
+          <h2 id="models-heading">探索 Nubase <span class="gradient-text">热门模型</span></h2>
+          <p>按对话、视频、图像等类别浏览 Nubase 支持的模型。</p>
+        </div>
+        <div class="model-controls">
+          <div class="filters" role="group" aria-label="按模型能力筛选">
+            <span class="filter-lens" aria-hidden="true"></span>
+            <button type="button" data-filter="text" aria-pressed="false">对话</button>
+            <button type="button" data-filter="video" aria-pressed="false">视频</button>
+            <button type="button" data-filter="image" aria-pressed="false">图像</button>
+            <button type="button" data-filter="audio" aria-pressed="false">语音</button>
+            <button type="button" data-filter="embedding" aria-pressed="false">向量检索</button>
+            <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          </div>
+        </div>
+        <p class="visually-hidden" id="model-count" aria-live="polite"></p>
+        <div class="model-grid">
+          <article class="model-card" data-kind="text" data-vendor="deepseek" data-model-id="deepseek-v4-pro">
+            <div class="model-cover" data-cover="ocean"><span>对话与推理</span></div>
+            <div class="model-card-body">
+              <h3>deepseek-v4-pro</h3>
+              <p>适合多步推理、代码分析与复杂问题求解。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="image" data-vendor="qwen" data-model-id="qwen-image-3.0-pro">
+            <div class="model-cover" data-cover="paper"><span>图像</span></div>
+            <div class="model-card-body">
+              <h3>qwen-image-3.0-pro</h3>
+              <p>把文字描述转为图片，用于创意草图和视觉内容。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="video" data-vendor="wan" data-model-id="wan3.0-video">
+            <div class="model-cover" data-cover="valley"><span>视频</span></div>
+            <div class="model-card-body">
+              <h3>wan3.0-video</h3>
+              <p>用于从文字或参考图生成视频片段。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="audio" data-vendor="qwen" data-model-id="qwen-audio-3.0-tts-flash">
+            <div class="model-cover" data-cover="microphone"><span>语音</span></div>
+            <div class="model-card-body">
+              <h3>qwen-audio-3.0-tts-flash</h3>
+              <p>把文字转为语音，用于旁白、播报和配音。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="embedding" data-vendor="qwen" data-model-id="qwen3.7-text-embedding">
+            <div class="model-cover" data-cover="archive"><span>向量检索</span></div>
+            <div class="model-card-body">
+              <h3>qwen3.7-text-embedding</h3>
+              <p>把文本转为向量，用于语义搜索和知识库检索。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="text" data-vendor="moonshot" data-model-id="kimi-k3.1-pro">
+            <div class="model-cover" data-cover="moon"><span>对话与推理</span></div>
+            <div class="model-card-body">
+              <h3>kimi-k3.1-pro</h3>
+              <p>用于长文档问答、代码理解和信息提取。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="image" data-vendor="wan" data-model-id="wanx2.1-imageedit">
+            <div class="model-cover" data-cover="facade"><span>图像</span></div>
+            <div class="model-card-body">
+              <h3>wanx2.1-imageedit</h3>
+              <p><span>图像</span> → <span>图像</span></p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="video" data-vendor="wan" data-model-id="wan2.7-i2v">
+            <div class="model-cover" data-cover="night-train"><span>视频</span></div>
+            <div class="model-card-body">
+              <h3>wan2.7-i2v</h3>
+              <p><span>图像</span> → <span>视频</span></p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="embedding" data-vendor="qwen" data-model-id="qwen3.7-text-embedding-flash">
+            <div class="model-cover" data-cover="steps"><span>向量检索</span></div>
+            <div class="model-card-body">
+              <h3>qwen3.7-text-embedding-flash</h3>
+              <p>把文本转为向量，用于语义搜索和知识库检索。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="text" data-vendor="zhipu" data-model-id="glm-5.3">
+            <div class="model-cover" data-cover="crystal"><span>对话与推理</span></div>
+            <div class="model-card-body">
+              <h3>glm-5.3</h3>
+              <p>用于指令理解、文本生成与推理任务。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="audio" data-vendor="qwen" data-model-id="qwen-audio-3.1-tts-next">
+            <div class="model-cover" data-cover="waveform"><span>语音</span></div>
+            <div class="model-card-body">
+              <h3>qwen-audio-3.1-tts-next</h3>
+              <p>把文字转为语音，用于旁白、播报和配音。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="image" data-vendor="wan" data-model-id="wan2.2-t2i-plus">
+            <div class="model-cover" data-cover="ink-bloom"><span>图像</span></div>
+            <div class="model-card-body">
+              <h3>wan2.2-t2i-plus</h3>
+              <p>把文字描述转为图片，用于创意草图和视觉内容。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="text" data-vendor="minimax" data-model-id="MiniMax-M2.5">
+            <div class="model-cover" data-cover="chess-knight"><span>对话与推理</span></div>
+            <div class="model-card-body">
+              <h3>MiniMax-M2.5</h3>
+              <p>用于代码生成和多步骤任务。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="video" data-vendor="wan" data-model-id="wan2.2-t2v-plus">
+            <div class="model-cover" data-cover="beacon"><span>视频</span></div>
+            <div class="model-card-body">
+              <h3>wan2.2-t2v-plus</h3>
+              <p><code>POST /v1/videos</code></p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="embedding" data-vendor="qwen" data-model-id="text-embedding-v4">
+            <div class="model-cover" data-cover="catalog-drawers"><span>向量检索</span></div>
+            <div class="model-card-body">
+              <h3>text-embedding-v4</h3>
+              <p>把文本转为向量，用于语义搜索和知识库检索。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="text" data-vendor="qwen" data-model-id="qwen-max">
+            <div class="model-cover" data-cover="astrolabe"><span>对话与推理</span></div>
+            <div class="model-card-body">
+              <h3>qwen-max</h3>
+              <p>用于对话、文本理解和文档内容整理。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="image" data-vendor="qwen" data-model-id="qwen-image-2.0-pro">
+            <div class="model-cover" data-cover="color-filters"><span>图像</span></div>
+            <div class="model-card-body">
+              <h3>qwen-image-2.0-pro</h3>
+              <p>把文字描述转为图片，用于创意草图和视觉内容。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="video" data-vendor="wan" data-model-id="wan2.2-s2v">
+            <div class="model-cover" data-cover="stage-motion"><span>视频</span></div>
+            <div class="model-card-body">
+              <h3>wan2.2-s2v</h3>
+              <p><span>图像</span> + <span>语音</span> → <span>视频</span></p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="embedding" data-vendor="alibaba" data-model-id="text-embedding-v3">
+            <div class="model-cover" data-cover="metal-type"><span>向量检索</span></div>
+            <div class="model-card-body">
+              <h3>text-embedding-v3</h3>
+              <p>把文本转为向量，用于语义搜索和知识库检索。</p>
+            </div>
+          </article>
+          <article class="model-card" data-kind="text" data-vendor="deepseek" data-model-id="deepseek-flash">
+            <div class="model-cover" data-cover="light-trail"><span>对话与推理</span></div>
+            <div class="model-card-body">
+              <h3>deepseek-flash</h3>
+              <p>用于日常对话、文本整理与简单的代码解释。</p>
+            </div>
+          </article>
+        </div>
+        <p class="empty-models" hidden>没有找到匹配的模型。试试其他类别。</p>
+        <div class="models-actions"><a class="button button-primary" href="/pricing">查看全部模型</a></div>
+      </div>
+    </section>
+    <section class="section why-section" aria-labelledby="why-heading">
+      <div class="container">
+        <div class="section-head"><h2 id="why-heading">为什么选 <span class="gradient-text">Nubase</span></h2><p>一次接入即可切换多种模型，高峰时自动分流。每次调用的用量和费用都可核对，密钥权限也能按应用管理。</p></div>
+        <div class="why-stories">
+          <article class="why-story">
+            <div class="why-copy">
+              <h3>更好的、更快的、更便宜的统一调用</h3>
+              <p>用同一个 API 调用多种模型。先按任务效果、响应速度和价格选模型，再在请求里填写对应的模型 ID。</p>
+              <p>网关基于开源 New API，兼容 OpenAI 对话接口，可沿用现有 SDK 和请求格式。</p>
+              <a class="button button-primary" href="#models">浏览模型</a>
+            </div>
+            <figure class="why-visual"><img src="/landing/assets/why-playground.webp" alt="Nubase 游乐场的模型选择列表" width="1200" height="650" loading="lazy" decoding="async"></figure>
+          </article>
+          <article class="why-story why-story-reverse">
+            <div class="why-copy">
+              <h3>让请求在高并发下有序运行</h3>
+              <p>流量集中时，网关根据速率限制管理并发请求，通过自动负载均衡把请求分配给可用通道。</p>
+              <p>优化请求转发链路，减少实时对话与流式生成中的等待。</p>
+              <a class="button button-primary" href="/docs/zh-CN/" target="_blank" rel="noopener">查看网关文档</a>
+            </div>
+            <figure class="why-visual"><img src="/landing/assets/why-routing.webp" alt="从分组经过模型到渠道的分流图" width="1200" height="801" loading="lazy" decoding="async"></figure>
+          </article>
+          <article class="why-story">
+            <div class="why-copy">
+              <h3>用量、模型、耗时透明可查</h3>
+              <p>在控制台的使用日志里，逐条核对调用的模型、输入与输出 Token、响应耗时和费用。先查模型价格，调用后再核对实际扣费。</p>
+              <a class="button button-primary" href="/dashboard">前往控制台</a>
+            </div>
+            <figure class="why-visual"><img src="/landing/assets/why-analytics.webp" alt="显示调用量、Token、延迟和费用的调用分析看板" width="1200" height="599" loading="lazy" decoding="async"></figure>
+          </article>
+          <article class="why-story why-story-reverse">
+            <div class="why-copy">
+              <h3>安全管控，全球接入</h3>
+              <p>为不同应用创建独立 API Key，为团队成员分配访问权限，集中管理凭证和用量。</p>
+              <p>网关采用多区域部署，为不同地区的应用提供接入入口。</p>
+              <a class="button button-primary" href="/keys">管理 API Key</a>
+            </div>
+            <figure class="why-visual"><img src="/landing/assets/why-api-keys.webp" alt="显示密钥状态、额度和分组的 API 密钥页面" width="1200" height="606" loading="lazy" decoding="async"></figure>
+          </article>
+        </div>
+      </div>
+    </section>
+    <section class="section cases-section" aria-labelledby="cases-heading">
+      <div class="container">
+        <div class="section-head center-head">
+          <h2 id="cases-heading"><span class="gradient-text">把模型接入应用</span><br>从编程到创作</h2>
+          <p>从撰写文章、生成代码到制作短片，按应用场景查找合适的模型。</p>
+        </div>
+        <div class="case-grid">
+          <a class="case-card" href="#models" data-case-filter="text" aria-labelledby="case-text-title">
+            <img class="case-photo" src="/landing/assets/case-text.webp" width="1000" height="563" alt="作者在文档编辑器中用 AI 扩写段落" loading="lazy" decoding="async">
+            <div>
+              <h3 id="case-text-title">文本生成</h3>
+              <p>把提纲扩写成文章初稿，再选中段落补充例子、调整语气或提炼摘要。</p>
+            </div>
+          </a>
+          <a class="case-card" href="#models" data-case-filter="text" aria-labelledby="case-code-title">
+            <img class="case-photo" src="/landing/assets/case-code.webp" width="1000" height="562" alt="开发者对照组件代码和落地页预览" loading="lazy" decoding="async">
+            <div>
+              <h3 id="case-code-title">代码生成</h3>
+              <p>用自然语言描述页面布局和交互，生成组件代码，在浏览器里预览并调整。</p>
+            </div>
+          </a>
+          <a class="case-card" href="#models" data-case-filter="image" aria-labelledby="case-image-title">
+            <img class="case-photo" src="/landing/assets/case-image.webp" width="1000" height="563" alt="护肤品原图与暖光场景图对照" loading="lazy" decoding="async">
+            <div>
+              <h3 id="case-image-title">图像生成</h3>
+              <p>上传商品原图，描述背景、光线和材质，为同一件商品生成不同风格的展示图。</p>
+            </div>
+          </a>
+          <a class="case-card" href="#models" data-case-filter="video" aria-labelledby="case-video-title">
+            <img class="case-photo" src="/landing/assets/case-video.webp" width="1000" height="563" alt="剪辑师在时间线上编排雪山镜头" loading="lazy" decoding="async">
+            <div>
+              <h3 id="case-video-title">视频生成</h3>
+              <p>从一张雪山风景图出发，描述镜头如何推进，生成可剪入旅行短片的视频素材。</p>
+            </div>
+          </a>
+          <a class="case-card" href="#models" data-case-filter="audio" aria-labelledby="case-audio-title">
+            <img class="case-photo" src="/landing/assets/case-audio.webp" width="1000" height="563" alt="录音工作台上的播客脚本与语音波形" loading="lazy" decoding="async">
+            <div>
+              <h3 id="case-audio-title">音频处理</h3>
+              <p>输入播客脚本，选择合适的音色生成旁白。试听后调整措辞和停顿，再导出配音。</p>
+            </div>
+          </a>
+        </div>
+      </div>
+    </section>
+    <section class="section quickstart" id="quickstart" aria-labelledby="quickstart-heading">
+      <div class="container">
+        <div class="section-head quickstart-head">
+          <h2 id="quickstart-heading">三步接入大模型 API</h2>
+          <p>配置请求，验证模型响应，再到日志中查看用量与费用。</p>
+        </div>
+        <div class="quickstart-grid">
+          <div class="quickstart-guide">
+          <div class="steps" role="group" aria-label="接入步骤">
+            <button class="step" type="button" data-step="1" aria-pressed="true" aria-controls="code-window">
+              <span class="step-index">01</span><span><strong>配置</strong><small>设置 API Key、请求地址和模型 ID，填写要发送的消息。</small></span>
+            </button>
+            <button class="step" type="button" data-step="2" aria-pressed="false" aria-controls="code-window">
+              <span class="step-index">02</span><span><strong>连接</strong><small>发送一次测试请求，从响应中读取模型回复和 Token 用量。</small></span>
+            </button>
+            <button class="step" type="button" data-step="3" aria-pressed="false" aria-controls="code-window">
+              <span class="step-index">03</span><span><strong>监控</strong><small>在通用日志中按模型或时间筛选，查看每次调用的费用和耗时。</small></span>
+            </button>
+          </div>
+            <a class="button button-primary quick-docs" href="/docs/zh-CN/guide/feature-guide/user/quick-start/" target="_blank" rel="noopener">查看接入文档</a>
+          </div>
+          <div class="code-window" id="code-window" data-current-step="1">
+            <div class="code-toolbar"><span><svg class="icon"><use href="#i-code"></use></svg> <span id="step-caption">cURL 请求</span></span><button type="button" id="copy-example"><svg class="icon"><use href="#i-copy"></use></svg><span>复制示例</span></button></div>
+            <div class="step-preview"><img data-step-image="1" src="/landing/assets/step-config.png" alt="带有密钥、模型和消息的 cURL 请求">
+<img data-step-image="2" src="/landing/assets/step-connect.png" alt="返回模型回复和 Token 用量的 JSON 响应" hidden>
+<img data-step-image="3" src="/landing/assets/step-monitor.png" alt="按时间和模型显示 Token、费用、耗时的通用日志" hidden></div>
+            <template id="request-text">export NUBASE_API_KEY='替换为你的 API Key'
+curl https://llm.nubase.cn/v1/chat/completions \
+  -H "Authorization: Bearer $NUBASE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "deepseek-v4-pro",
+    "messages": [
+      {"role": "user", "content": "用一句话介绍什么是大模型 API。"}
+    ]
+  }'</template>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="section faq-section" aria-labelledby="faq-heading">
+      <div class="container faq-layout">
+        <div class="section-head"><h2 id="faq-heading">常见问题</h2><p>了解模型计费、SDK 兼容性和密钥管理，也可以在这里排查首次调用遇到的问题。</p></div>
+        <div class="faq-list">
+          <details name="nubase-faq" open><summary>什么是大模型 API？<svg class="icon"><use href="#i-chevron"></use></svg></summary><p>大模型 API 是应用调用 AI 模型的接口。应用通过 HTTP 请求发送文本、图像等输入，再接收模型生成的回复或任务结果。Nubase 把多种模型集中在一个入口，方便你继续选型和接入。</p></details>
+          <details name="nubase-faq"><summary>在哪里查看我可以调用的模型？<svg class="icon"><use href="#i-chevron"></use></svg></summary><p>在 <a href="/pricing">模型广场</a> 查看当前目录、模型 ID 和接口类型。登录后，请以账户和密钥所属分组的可用模型为准。</p></details>
+          <details name="nubase-faq"><summary>大模型 API 怎么计费？<svg class="icon"><use href="#i-chevron"></use></svg></summary><p>计费单位随模型和接口而变。文本模型通常按输入和输出 Token 计费，图像、视频或语音的口径可能不同。接入前可在 <a href="/pricing">模型广场</a> 核对具体价格。</p></details>
+          <details name="nubase-faq"><summary>可以用现有的 OpenAI SDK 吗？<svg class="icon"><use href="#i-chevron"></use></svg></summary><p>调用 OpenAI 兼容的对话接口时，可以复用现有 SDK。将 Base URL 设为 <code>https://llm.nubase.cn/v1</code>，并使用 Nubase 的 API Key 和模型 ID。多模态、工具调用等能力需按具体模型和接口核对。</p></details>
+          <details name="nubase-faq"><summary>第一次请求返回 401，应该检查什么？<svg class="icon"><use href="#i-chevron"></use></svg></summary><p>先检查 API Key 是否完整、仍然启用，并通过 <code>Authorization: Bearer</code> 请求头发送。确认请求指向 Nubase，再根据错误消息检查分组、模型和接口配置。</p></details>
+          <details name="nubase-faq"><summary>API Key 应该放在哪里？<svg class="icon"><use href="#i-chevron"></use></svg></summary><p>将密钥放在服务端环境变量或密钥管理服务中。每个应用可单独创建密钥，方便管理和轮换。</p></details>
+        </div>
+      </div>
+    </section>
+    <section class="closing-section" aria-labelledby="closing-heading">
+      <canvas class="closing-particles" aria-hidden="true"></canvas>
+      <div class="container closing-content">
+        <h2 id="closing-heading">准备好简化<br><span class="gradient-text">你的 AI 集成了吗？</span></h2>
+        <p>获取 API Key，选择一个模型，发出你的第一条请求。</p>
+        <div class="actions">
+          <a class="button button-primary" href="/keys">获取 API Key</a>
+          <a class="button button-secondary" href="/pricing">查看定价</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer id="footer" class="brand-footer">
+    <div class="footer-stage" aria-hidden="true">
+      <canvas data-hand="left"></canvas><canvas data-hand="right"></canvas>
+    </div>
+    <div class="footer-directory">
+      <nav class="footer-product" aria-label="产品与开发者">
+        <a href="#top">主页</a><a href="#models">探索模型</a><a href="/pricing">模型定价</a><a href="#quickstart">快速接入</a><a href="/contact">联系我们</a>
+      </nav>
+      <nav class="footer-resources" aria-label="Nubase 资源">
+        <a href="/docs/zh-CN/">API 文档 ↗</a>
+        <a href="/dashboard">进入控制台 ↗</a>
+      </nav>
+    </div>
+    <div class="footer-credit">© 2026<br>Nubase<br>大模型 API 平台</div>
+    <div class="footer-word" aria-hidden="true"><span>Nubase</span></div>
+  </footer>
+  <div class="toast" role="status" hidden></div>
+</body>
+</html>

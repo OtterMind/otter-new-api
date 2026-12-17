@@ -16,10 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { Home } from '@/features/home'
 
+const loadedAsHome = window.location.pathname === '/'
+
 export const Route = createFileRoute('/')({
+  // Enter the static homepage when navigating from a console route.
+  // A direct SPA load (dev server or a separate frontend) keeps its fallback.
+  beforeLoad: ({ preload, location }) => {
+    if (!preload && !loadedAsHome) {
+      throw redirect({ href: location.href, reloadDocument: true })
+    }
+  },
   component: Home,
 })

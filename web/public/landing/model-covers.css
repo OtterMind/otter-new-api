@@ -1,0 +1,31 @@
+/* Original Nubase model cover photography. */
+[data-cover='night-train'] {
+  --model-art: url(assets/models/night-train.webp);
+}
+[data-cover='ink-bloom'] {
+  --model-art: url(assets/models/ink-bloom.webp);
+}
+[data-cover='chess-knight'] {
+  --model-art: url(assets/models/chess-knight.webp);
+}
+[data-cover='beacon'] {
+  --model-art: url(assets/models/beacon.webp);
+}
+[data-cover='catalog-drawers'] {
+  --model-art: url(assets/models/catalog-drawers.webp);
+}
+[data-cover='astrolabe'] {
+  --model-art: url(assets/models/astrolabe.webp);
+}
+[data-cover='color-filters'] {
+  --model-art: url(assets/models/color-filters.webp);
+}
+[data-cover='stage-motion'] {
+  --model-art: url(assets/models/stage-motion.webp);
+}
+[data-cover='metal-type'] {
+  --model-art: url(assets/models/metal-type.webp);
+}
+[data-cover='light-trail'] {
+  --model-art: url(assets/models/light-trail.webp);
+}

@@ -19,8 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import { PAYMENT_TYPES } from '../constants'
+import type { TopupInfo } from '../types'
 import {
   dispatchSelectedPayment,
+  getMinTopupAmount,
+  isOfficialQrPayment,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
@@ -81,5 +84,55 @@ describe('payment dispatch', () => {
 
     expect(success).toBe(false)
     expect(called).toBe(false)
+  })
+})
+
+describe('WeChat Pay and Alipay direct payment', () => {
+  test('sends direct types to the QR code flow and leaves Epay types on the regular flow', async () => {
+    const calls: string[] = []
+    const processors = {
+      regular: async (_amount: number, type: string) => {
+        calls.push(`regular:${type}`)
+        return true
+      },
+      waffo: async () => false,
+      waffoPancake: async () => false,
+      officialQr: async (amount: number, type: string) => {
+        calls.push(`qr:${amount}:${type}`)
+        return true
+      },
+    }
+
+    for (const type of [
+      PAYMENT_TYPES.WECHAT_OFFICIAL,
+      PAYMENT_TYPES.ALIPAY_OFFICIAL,
+      PAYMENT_TYPES.ALIPAY,
+      PAYMENT_TYPES.WECHAT,
+    ]) {
+      await dispatchSelectedPayment({ name: type, type }, 50, null, processors)
+    }
+
+    expect(calls).toEqual([
+      'qr:50:wechat_official',
+      'qr:50:alipay_official',
+      'regular:alipay',
+      'regular:wxpay',
+    ])
+    expect(isOfficialQrPayment(PAYMENT_TYPES.ALIPAY)).toBe(false)
+  })
+
+  test('uses the Epay minimum when only direct payment is enabled', () => {
+    const topupInfo = {
+      enable_online_topup: false,
+      enable_stripe_topup: true,
+      enable_alipay_official_topup: true,
+      pay_methods: [],
+      min_topup: 30,
+      stripe_min_topup: 5,
+      amount_options: [],
+      discount: {},
+    } satisfies TopupInfo
+
+    expect(getMinTopupAmount(topupInfo)).toBe(30)
   })
 })

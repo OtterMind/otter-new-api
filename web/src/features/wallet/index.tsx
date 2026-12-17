@@ -27,6 +27,7 @@ import { getSelf } from '@/lib/api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
+import { OfficialQrPaymentDialog } from './components/dialogs/official-qr-payment-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
@@ -41,6 +42,7 @@ import {
   useCreemPayment,
   useWaffoPayment,
   useWaffoPancakePayment,
+  useOfficialQrPayment,
 } from './hooks'
 import {
   getDefaultPaymentType,
@@ -108,6 +110,12 @@ export function Wallet(props: WalletProps) {
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
     useWaffoPancakePayment()
+  const {
+    processing: officialQrProcessing,
+    order: officialQrOrder,
+    processOfficialQrPayment,
+    closeOrder: closeOfficialQrOrder,
+  } = useOfficialQrPayment()
 
   // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
@@ -202,6 +210,7 @@ export function Wallet(props: WalletProps) {
         regular: processPayment,
         waffo: processWaffoPayment,
         waffoPancake: processWaffoPancakePayment,
+        officialQr: processOfficialQrPayment,
       }
     )
 
@@ -210,6 +219,11 @@ export function Wallet(props: WalletProps) {
       await fetchUser()
     }
   }
+
+  const handleOfficialQrPaid = useCallback(() => {
+    closeOfficialQrOrder()
+    fetchUser()
+  }, [closeOfficialQrOrder, fetchUser])
 
   // Handle redemption
   const handleRedeem = async () => {
@@ -360,9 +374,20 @@ export function Wallet(props: WalletProps) {
         paymentAmount={paymentAmount}
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
-        processing={processing || waffoProcessing || pancakeProcessing}
+        processing={
+          processing ||
+          waffoProcessing ||
+          pancakeProcessing ||
+          officialQrProcessing
+        }
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
+      />
+
+      <OfficialQrPaymentDialog
+        order={officialQrOrder}
+        onClose={closeOfficialQrOrder}
+        onPaid={handleOfficialQrPaid}
       />
 
       <TransferDialog

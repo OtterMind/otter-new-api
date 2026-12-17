@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,8 +99,31 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
+	// 微信支付、支付宝官方直连。先复制一份，避免 append 写入全局 PayMethods 的底层数组。
+	enableWechatOfficial := isWechatOfficialTopUpEnabled()
+	enableAlipayOfficial := isAlipayOfficialTopUpEnabled()
+	if enableWechatOfficial || enableAlipayOfficial {
+		payMethods = slices.Clone(payMethods)
+	}
+	if enableWechatOfficial {
+		payMethods = append(payMethods, map[string]string{
+			"name":  "微信支付",
+			"type":  model.PaymentMethodWechatOfficial,
+			"color": "#07C160",
+		})
+	}
+	if enableAlipayOfficial {
+		payMethods = append(payMethods, map[string]string{
+			"name":  "支付宝",
+			"type":  model.PaymentMethodAlipayOfficial,
+			"color": "#1677FF",
+		})
+	}
+
 	data := gin.H{
 		"enable_online_topup":              isEpayTopUpEnabled(),
+		"enable_wechat_official_topup":     enableWechatOfficial,
+		"enable_alipay_official_topup":     enableAlipayOfficial,
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,

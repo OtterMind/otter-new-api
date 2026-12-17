@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
+import { PAYMENT_TYPES } from './constants'
 import type {
   RedemptionRequest,
   PaymentRequest,
@@ -39,6 +40,8 @@ import type {
   WaffoPaymentResponse,
   WaffoPancakePaymentRequest,
   WaffoPancakePaymentResponse,
+  OfficialPaymentResponse,
+  TopupStatusResponse,
 } from './types'
 
 // ============================================================================
@@ -178,6 +181,35 @@ export async function requestWaffoPancakePayment(
   const res = await api.post('/api/user/waffo-pancake/pay', request, {
     skipBusinessError: true,
   } as Record<string, unknown>)
+  return res.data
+}
+
+/**
+ * Request a WeChat Pay / Alipay direct QR code order
+ */
+export async function requestOfficialPayment(
+  paymentType: string,
+  request: AmountRequest
+): Promise<OfficialPaymentResponse> {
+  const path =
+    paymentType === PAYMENT_TYPES.WECHAT_OFFICIAL
+      ? '/api/user/wechat/pay'
+      : '/api/user/alipay/pay'
+  const res = await api.post(path, request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/**
+ * Get the status of a topup order created by the current user
+ */
+export async function getTopupStatus(
+  tradeNo: string
+): Promise<TopupStatusResponse> {
+  const res = await api.get('/api/user/topup/status', {
+    params: { trade_no: tradeNo },
+  })
   return res.data
 }
 

@@ -874,5 +874,17 @@
   "zhipu_image_missing_url": "智谱图片接口没有返回 URL",
   "¥%.6f quota": "¥%.6f 额度",
   "＄%.6f quota": "＄%.6f 额度",
-  "plugin scheduled failed: plugin=%s channel_id=%d key_index=%d category=%s": "插件定时任务失败：plugin=%s channel_id=%d key_index=%d category=%s"
+  "plugin scheduled failed: plugin=%s channel_id=%d key_index=%d category=%s": "插件定时任务失败：plugin=%s channel_id=%d key_index=%d category=%s",
+  "official pay topup": "微信/支付宝官方充值",
+  "Official payment top-up succeeded trade_no=%s provider=%s user_id=%d quota_to_add=%d money=%.2f": "官方支付充值成功 trade_no=%s provider=%s user_id=%d quota_to_add=%d money=%.2f",
+  "Official payment failed to create top-up order user_id=%d trade_no=%s provider=%s amount=%d error=%q": "官方支付创建充值订单失败 user_id=%d trade_no=%s provider=%s amount=%d error=%q",
+  "Official payment failed to start payment user_id=%d trade_no=%s provider=%s amount=%d error=%q": "官方支付下单失败 user_id=%d trade_no=%s provider=%s amount=%d error=%q",
+  "Official payment failed to mark order failed trade_no=%s error=%q": "官方支付标记订单失败状态出错 trade_no=%s error=%q",
+  "Official payment top-up order created user_id=%d trade_no=%s provider=%s amount=%d money=%.2f": "官方支付充值订单已创建 user_id=%d trade_no=%s provider=%s amount=%d money=%.2f",
+  "Official payment notification ignored trade_no=%s provider=%s": "官方支付回调已忽略（未支付成功） trade_no=%s provider=%s",
+  "Official payment notification rejected trade_no=%s provider=%s paid_cents=%d reason=%q": "官方支付回调被拒绝 trade_no=%s provider=%s paid_cents=%d reason=%q",
+  "Official payment top-up processing failed trade_no=%s provider=%s error=%q": "官方支付充值处理失败 trade_no=%s provider=%s error=%q",
+  "Official payment duplicate notification ignored trade_no=%s provider=%s": "官方支付重复回调已忽略 trade_no=%s provider=%s",
+  "Official payment webhook rejected reason=webhook_disabled provider=%s client_ip=%s": "官方支付回调被拒绝 reason=webhook_disabled provider=%s client_ip=%s",
+  "Official payment notification verification failed provider=%s client_ip=%s error=%q": "官方支付回调验签失败 provider=%s client_ip=%s error=%q"
 }

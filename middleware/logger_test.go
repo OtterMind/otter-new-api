@@ -33,6 +33,9 @@ func TestSetUpLoggerMasksQueryCredentials(t *testing.T) {
 		{"/v1/models?key=bad%ZZ", "/v1/models?"},
 		{"/v1/models?alt=sse&api-version=2024-02-01", "/v1/models?alt=sse&api-version=2024-02-01"},
 		{"/api/verification?turnstile=private-code", "/api/verification?turnstile=%2A%2A%2Amasked%2A%2A%2A"},
+		{"/sign-up?invite_code=private-code", "/sign-up?invite_code=%2A%2A%2Amasked%2A%2A%2A"},
+		{"/invite-codes?filter=private-code", "/invite-codes"},
+		{"/api/invite_code/search?keyword=private-code", "/api/invite_code/search"},
 		{"/v1/models", "/v1/models"},
 		{"/%61pi/oauth/test?code=secret&state=secret", "/api/oauth/test"},
 	} {

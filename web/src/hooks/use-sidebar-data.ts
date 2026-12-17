@@ -34,6 +34,7 @@ import {
   ShieldCheck,
   Ticket,
   User,
+  UserPlus,
   Users,
   Wallet,
   Workflow,
@@ -147,6 +148,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
+          },
+          {
+            title: t('Invitation Codes'),
+            url: '/invite-codes',
+            icon: UserPlus,
           },
           {
             title: t('Redemption Codes'),

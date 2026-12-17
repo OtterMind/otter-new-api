@@ -320,3 +320,15 @@ describe('model pricing badge', () => {
     expect(badgedEntries()).toHaveLength(0)
   })
 })
+
+it('keeps invitation codes independent of the redemption toggle on upgrade', () => {
+  const config = parseSidebarModulesAdmin(
+    '{"admin":{"enabled":true,"redemption":false}}'
+  )
+  expect(config.admin.invite_code).toBe(true)
+  config.admin.invite_code = false
+  expect(
+    parseSidebarModulesAdmin(serializeSidebarModulesAdmin(config)).admin
+      .invite_code
+  ).toBe(false)
+})

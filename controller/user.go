@@ -237,17 +237,24 @@ func passwordRegistrationPolicy() (requireEmail bool, err error) {
 	return common.EmailVerificationEnabled, nil
 }
 
+type registerRequest struct {
+	model.User
+	InviteCode string `json:"invite_code"`
+}
+
 func Register(c *gin.Context) {
 	requireEmail, err := passwordRegistrationPolicy()
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	var user model.User
-	if err := common.DecodeJson(c.Request.Body, &user); err != nil {
+	var req registerRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	user := req.User
+	inviteCode := strings.TrimSpace(req.InviteCode)
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
 	if user.Username == "" {
@@ -288,9 +295,9 @@ func Register(c *gin.Context) {
 		common.ApiErrorT(c, "Username already exists or has been deleted")
 		return
 	}
-	// Allow correcting a taken username, then claim the code atomically before insertion.
-	if requireEmail && !common.ConsumeCodeWithKey(verifiedEmail, user.VerificationCode, common.EmailVerificationPurpose) {
-		common.ApiErrorT(c, "Verification code is incorrect or has expired")
+	if inviteCode != "" && validateInviteCodeString(inviteCode) != nil {
+		common.RandomSleep()
+		common.ApiErrorT(c, "Invalid or unavailable invitation code")
 		return
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
@@ -303,49 +310,64 @@ func Register(c *gin.Context) {
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 	}
-	if err := cleanUser.Insert(inviterId); err != nil {
-		if errors.Is(err, model.ErrEmailAlreadyTaken) {
+	var claimed *model.InviteCode
+	err = model.DB.Transaction(func(tx *gorm.DB) error {
+		if inviteCode != "" {
+			invite, err := model.ClaimInviteCodeWithTx(tx, strings.ToUpper(inviteCode))
+			if err != nil {
+				return err
+			}
+			claimed = invite
+			cleanUser.Group = invite.Group
+		}
+		if err := cleanUser.InsertWithTx(tx, inviterId); err != nil {
+			return err
+		}
+		if constant.GenerateDefaultToken {
+			key, err := common.GenerateKey()
+			if err != nil {
+				return common.NewMessage("Failed to generate default token")
+			}
+			now := common.GetTimestamp()
+			token := model.Token{
+				UserId:              cleanUser.Id,
+				Name:                i18n.T(c, i18n.MsgUserDefaultTokenName, map[string]any{"Username": cleanUser.Username}),
+				Key:                 key,
+				CreatedTime:         now,
+				AccessedTime:        now,
+				ExpiredTime:         -1,
+				RemainQuota:         500000,
+				UnlimitedQuota:      true,
+				AllowUserQuotaQuery: true,
+			}
+			if setting.DefaultUseAutoGroup {
+				token.Group = "auto"
+			}
+			if err := tx.Create(&token).Error; err != nil {
+				return common.NewMessage("Failed to create default token")
+			}
+		}
+		// Consume the one-time challenge last. A lost race rolls back every write.
+		if requireEmail && !common.ConsumeCodeWithKey(verifiedEmail, user.VerificationCode, common.EmailVerificationPurpose) {
+			return common.NewMessage("Verification code is incorrect or has expired")
+		}
+		return nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrInvalidInviteCode):
+			common.RandomSleep()
+			common.ApiErrorT(c, "Invalid or unavailable invitation code")
+		case errors.Is(err, model.ErrEmailAlreadyTaken):
 			common.ApiErrorT(c, "Email address is already in use")
-			return
+		default:
+			common.ApiError(c, err)
 		}
-		common.ApiError(c, err)
 		return
 	}
-
-	// 获取插入后的用户ID
-	var insertedUser model.User
-	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {
-		common.ApiErrorT(c, "User registration failed or user ID retrieval failed")
-		return
-	}
-	// 生成默认令牌
-	if constant.GenerateDefaultToken {
-		key, err := common.GenerateKey()
-		if err != nil {
-			common.ApiErrorT(c, "Failed to generate default token")
-			common.SysLog(common.LogText("failed to generate token key: %s", err.Error()))
-			return
-		}
-		// 生成默认令牌
-		token := model.Token{
-			UserId:             insertedUser.Id, // 使用插入后的用户ID
-			Name:               i18n.T(c, i18n.MsgUserDefaultTokenName, map[string]any{"Username": cleanUser.Username}),
-			Key:                key,
-			CreatedTime:        common.GetTimestamp(),
-			AccessedTime:       common.GetTimestamp(),
-			ExpiredTime:        -1,     // 永不过期
-			RemainQuota:        500000, // 示例额度
-			UnlimitedQuota:     true,
-			ModelLimitsEnabled: false,
-		}
-		token.AllowUserQuotaQuery = true
-		if setting.DefaultUseAutoGroup {
-			token.Group = "auto"
-		}
-		if err := token.Insert(); err != nil {
-			common.ApiErrorT(c, "Failed to create default token")
-			return
-		}
+	cleanUser.FinishInsert(inviterId)
+	if claimed != nil {
+		model.RecordLog(cleanUser.Id, model.LogTypeSystem, common.NewMessage("Registered with invitation code ID {{id}}, assigned to group {{group}}", map[string]any{"id": claimed.Id, "group": claimed.Group}))
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -605,22 +627,24 @@ func generateDefaultSidebarConfig(userRole int) string {
 	if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]any{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    false, // 管理员不能访问系统设置
+			"enabled":     true,
+			"channel":     true,
+			"models":      true,
+			"redemption":  true,
+			"invite_code": true,
+			"user":        true,
+			"setting":     false, // 管理员不能访问系统设置
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
 		defaultConfig["admin"] = map[string]any{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    true,
+			"enabled":     true,
+			"channel":     true,
+			"models":      true,
+			"redemption":  true,
+			"invite_code": true,
+			"user":        true,
+			"setting":     true,
 		}
 	}
 	// 普通用户不包含admin区域

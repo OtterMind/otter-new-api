@@ -239,6 +239,15 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/redemption/invalid": accessTokenScopeRule("redemption:write"),
 	"DELETE /api/redemption/:id":     accessTokenScopeRule("redemption:write"),
 
+	// router/api-router.go: /api/invite_code
+	"GET /api/invite_code/":       accessTokenScopeRule("invite_code:read"),
+	"GET /api/invite_code/search": accessTokenScopeRule("invite_code:read"),
+	"GET /api/invite_code/:id":    accessTokenScopeRule("invite_code:read"),
+	"POST /api/invite_code/":      accessTokenScopeRule("invite_code:write"),
+	"POST /api/invite_code/batch": accessTokenScopeRule("invite_code:write"),
+	"PUT /api/invite_code/":       accessTokenScopeRule("invite_code:write"),
+	"DELETE /api/invite_code/:id": accessTokenScopeRule("invite_code:write"),
+
 	// router/api-router.go: /api/audit, /api/log, /api/data
 	"GET /api/audit/self":                       accessTokenScopeRule("usage:read"),
 	"GET /api/log/":                             accessTokenScopeRule("log:read"),

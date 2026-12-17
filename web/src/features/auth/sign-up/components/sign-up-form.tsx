@@ -67,7 +67,7 @@ export function SignUpForm({
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
-  const [agreedToLegal, setAgreedToLegal] = useState(false)
+  const [acceptedTerms, setAcceptedTerms] = useState('')
   const [wechatCode, setWeChatCode] = useState('')
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
@@ -96,6 +96,7 @@ export function SignUpForm({
       email: '',
       password: '',
       confirmPassword: '',
+      inviteCode: '',
     },
   })
   const passwordValue = useWatch({ control: form.control, name: 'password' })
@@ -104,7 +105,7 @@ export function SignUpForm({
     name: 'confirmPassword',
   })
 
-  const emailValue = form.watch('email')
+  const emailValue = useWatch({ control: form.control, name: 'email' })
   const registrationEnabled =
     status?.register_enabled ?? status?.data?.register_enabled ?? true
   const passwordRegisterEnabled =
@@ -116,6 +117,8 @@ export function SignUpForm({
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
   const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
+  const terms = `${hasUserAgreement}-${hasPrivacyPolicy}`
+  const agreedToLegal = acceptedTerms === terms
   const oauthRegisterEnabled =
     status?.oauth_register_enabled ??
     status?.data?.oauth_register_enabled ??
@@ -137,19 +140,28 @@ export function SignUpForm({
   }, [status])
 
   useEffect(() => {
-    if (requiresLegalConsent) {
-      setAgreedToLegal(false)
-    } else {
-      setAgreedToLegal(true)
-    }
-  }, [requiresLegalConsent])
-
-  useEffect(() => {
-    const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
+    const url = new URL(window.location.href)
+    const params = url.searchParams
+    const aff = params.get('aff')?.trim()
     if (aff) {
       saveAffiliateCode(aff)
     }
-  }, [])
+    const fragment = new URLSearchParams(url.hash.slice(1))
+    const inviteCode = (
+      fragment.get('invite_code') ?? params.get('invite_code')
+    )?.trim()
+    if (params.has('invite_code') || fragment.has('invite_code')) {
+      params.delete('invite_code')
+      if (fragment.has('invite_code')) {
+        fragment.delete('invite_code')
+        url.hash = fragment.toString()
+      }
+      window.history.replaceState(window.history.state, '', url)
+    }
+    if (inviteCode) {
+      form.setValue('inviteCode', inviteCode)
+    }
+  }, [form])
 
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
     if (
@@ -182,12 +194,14 @@ export function SignUpForm({
 
     setIsLoading(true)
     try {
+      const inviteCode = data.inviteCode?.trim()
       const res = await register({
         username: data.username,
         password: data.password,
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
         aff_code: getAffiliateCode(),
+        invite_code: inviteCode || undefined,
         turnstile: turnstileToken,
       })
 
@@ -386,6 +400,26 @@ export function SignUpForm({
           </>
         )}
 
+        {/* Invitation Code Field */}
+        <FormField
+          control={form.control}
+          name='inviteCode'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Invitation Code (optional)')}</FormLabel>
+              <FormControl>
+                <Input
+                  placeholder={t('Enter invitation code if you have one')}
+                  autoComplete='off'
+                  {...field}
+                  value={field.value ?? ''}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
         {/* Turnstile */}
         {isTurnstileEnabled && (
           <div className='mt-2'>
@@ -417,7 +451,7 @@ export function SignUpForm({
         <LegalConsent
           status={status}
           checked={agreedToLegal}
-          onCheckedChange={setAgreedToLegal}
+          onCheckedChange={(checked) => setAcceptedTerms(checked ? terms : '')}
           className='mt-1'
         />
 

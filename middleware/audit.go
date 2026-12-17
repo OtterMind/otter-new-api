@@ -68,6 +68,12 @@ var auditRouteActions = map[string]string{
 	"DELETE /api/redemption/:id":     "redemption.delete",
 	"DELETE /api/redemption/invalid": "redemption.delete_invalid",
 
+	// Invitation codes
+	"POST /api/invite_code/":      "invite_code.create",
+	"PUT /api/invite_code/":       "invite_code.update",
+	"POST /api/invite_code/batch": "invite_code.delete_batch",
+	"DELETE /api/invite_code/:id": "invite_code.delete",
+
 	// 预填组
 	"POST /api/prefill_group/":      "prefill_group.create",
 	"PUT /api/prefill_group/":       "prefill_group.update",

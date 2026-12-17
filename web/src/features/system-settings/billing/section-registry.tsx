@@ -21,6 +21,7 @@ import { parseCurrencyDisplayType } from '@/lib/currency'
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
+import { OfficialPaySettingsSection } from '../integrations/official-pay-settings-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
@@ -189,6 +190,28 @@ const BILLING_SECTIONS = [
             settings['payment_setting.compliance_terms_version'] ?? '',
           confirmedAt: settings['payment_setting.compliance_confirmed_at'] ?? 0,
           confirmedBy: settings['payment_setting.compliance_confirmed_by'] ?? 0,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'official-payment',
+    titleKey: 'WeChat Pay & Alipay',
+    build: (settings: BillingSettings) => (
+      <OfficialPaySettingsSection
+        defaultValues={{
+          WechatPayEnabled: settings['payment_setting.wechat_pay_enabled'],
+          WechatPayAppID: settings['payment_setting.wechat_pay_app_id'],
+          WechatPayMchID: settings['payment_setting.wechat_pay_mch_id'],
+          WechatPayMchSerialNo:
+            settings['payment_setting.wechat_pay_mch_serial_no'],
+          WechatPayMchPrivateKey: '',
+          WechatPayAPIv3Secret: '',
+          AlipayEnabled: settings['payment_setting.alipay_enabled'],
+          AlipaySandbox: settings['payment_setting.alipay_sandbox'],
+          AlipayAppID: settings['payment_setting.alipay_app_id'],
+          AlipayAppPrivateKey: '',
+          AlipayPublicKey: settings['payment_setting.alipay_public_key'],
         }}
       />
     ),

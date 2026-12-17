@@ -3,6 +3,7 @@ package controller
 import (
 	"strings"
 
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
@@ -112,4 +113,16 @@ func isEpayWebhookConfigured() bool {
 
 func isEpayWebhookEnabled() bool {
 	return isEpayTopUpEnabled()
+}
+
+func isWechatOfficialTopUpEnabled() bool {
+	return isPaymentComplianceConfirmed() &&
+		operation_setting.GetPaymentSetting().WechatPayEnabled &&
+		service.WechatPayConfigured()
+}
+
+func isAlipayOfficialTopUpEnabled() bool {
+	return isPaymentComplianceConfirmed() &&
+		operation_setting.GetPaymentSetting().AlipayEnabled &&
+		service.AlipayConfigured()
 }

@@ -36,6 +36,8 @@ export const PAYMENT_TYPES = {
   CREEM: 'creem',
   WAFFO: 'waffo',
   WAFFO_PANCAKE: 'waffo_pancake',
+  WECHAT_OFFICIAL: 'wechat_official',
+  ALIPAY_OFFICIAL: 'alipay_official',
 } as const
 
 /**
@@ -53,7 +55,14 @@ export const PAYMENT_ICON_COLORS = {
   [PAYMENT_TYPES.CREEM]: '#6366F1',
   [PAYMENT_TYPES.WAFFO]: '#2563EB',
   [PAYMENT_TYPES.WAFFO_PANCAKE]: '#F97316',
+  [PAYMENT_TYPES.WECHAT_OFFICIAL]: '#07C160',
+  [PAYMENT_TYPES.ALIPAY_OFFICIAL]: '#1677FF',
 } as const
+
+/**
+ * How often the QR code payment dialog polls the order status
+ */
+export const OFFICIAL_PAYMENT_POLL_INTERVAL_MS = 3000
 
 /**
  * Default discount rate (no discount)

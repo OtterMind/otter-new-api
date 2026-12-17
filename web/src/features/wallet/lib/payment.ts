@@ -111,10 +111,22 @@ export function isWaffoPancakePayment(paymentType: string): boolean {
   return paymentType === PAYMENT_TYPES.WAFFO_PANCAKE
 }
 
+/**
+ * Check if payment method is WeChat Pay / Alipay direct, which pays by
+ * scanning a QR code shown in the wallet instead of leaving the page
+ */
+export function isOfficialQrPayment(paymentType: string): boolean {
+  return (
+    paymentType === PAYMENT_TYPES.WECHAT_OFFICIAL ||
+    paymentType === PAYMENT_TYPES.ALIPAY_OFFICIAL
+  )
+}
+
 export interface PaymentProcessors {
   regular: (topupAmount: number, paymentType: string) => Promise<boolean>
   waffo: (topupAmount: number, payMethodIndex: number) => Promise<boolean>
   waffoPancake: (topupAmount: number) => Promise<boolean>
+  officialQr?: (topupAmount: number, paymentType: string) => Promise<boolean>
 }
 
 export async function dispatchSelectedPayment(
@@ -132,6 +144,12 @@ export async function dispatchSelectedPayment(
 
   if (isWaffoPancakePayment(paymentMethod.type)) {
     return processors.waffoPancake(topupAmount)
+  }
+
+  if (isOfficialQrPayment(paymentMethod.type)) {
+    return processors.officialQr
+      ? processors.officialQr(topupAmount, paymentMethod.type)
+      : false
   }
 
   return processors.regular(topupAmount, paymentMethod.type)
@@ -174,6 +192,14 @@ export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
   }
 
   if (topupInfo.enable_online_topup) {
+    return topupInfo.min_topup
+  }
+
+  // WeChat Pay / Alipay direct share the Epay price and minimum
+  if (
+    topupInfo.enable_wechat_official_topup ||
+    topupInfo.enable_alipay_official_topup
+  ) {
     return topupInfo.min_topup
   }
 

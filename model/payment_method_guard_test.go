@@ -1,12 +1,18 @@
 package model
 
 import (
+	"os"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func insertUserForPaymentGuardTest(t *testing.T, id int, quota int) *User {
@@ -350,6 +356,85 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 			}
 			assert.Equal(t, tc.wantQuota, getUserQuotaForPaymentGuardTest(t, user.Id))
 			assert.Equal(t, tc.wantStatus, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
+		})
+	}
+}
+
+// TestRechargeOfficialPayDatabaseMatrix covers the row-locked settlement of
+// WeChat Pay / Alipay direct orders on every supported main database.
+func TestRechargeOfficialPayDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(":memory:")
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "official_pay_test_"}})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			previousDB, previousType := DB, common.MainDatabaseType()
+			previousQuotaPerUnit := common.QuotaPerUnit
+			DB = db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			common.QuotaPerUnit = 500000
+			initCol()
+			t.Cleanup(func() {
+				require.NoError(t, db.Migrator().DropTable(&TopUp{}, &User{}))
+				DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				common.QuotaPerUnit = previousQuotaPerUnit
+				initCol()
+				require.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}))
+			var version string
+			query := "SELECT version()"
+			if dialect == "sqlite" {
+				query = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(query).Scan(&version).Error)
+			t.Logf("database version: %s", version)
+
+			user := insertUserForPaymentGuardTest(t, 601, 0)
+			insertTopUpForPaymentGuardTest(t, "OFFICIALWRONGAMOUNT", user.Id, PaymentProviderAlipayOfficial)
+			_, err = RechargeOfficialPay("OFFICIALWRONGAMOUNT", PaymentProviderAlipayOfficial, 998, "127.0.0.1")
+			require.ErrorIs(t, err, ErrPaidAmountMismatch)
+			assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, "OFFICIALWRONGAMOUNT"))
+			assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, user.Id))
+
+			insertTopUpForPaymentGuardTest(t, "OFFICIALOTHERPROVIDER", user.Id, PaymentProviderEpay)
+			_, err = RechargeOfficialPay("OFFICIALOTHERPROVIDER", PaymentProviderWechatOfficial, 999, "127.0.0.1")
+			require.ErrorIs(t, err, ErrPaymentMethodMismatch)
+			assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, user.Id))
+
+			_, err = RechargeOfficialPay("OFFICIALMISSING", PaymentProviderWechatOfficial, 999, "127.0.0.1")
+			require.ErrorIs(t, err, ErrTopUpNotFound)
+
+			insertTopUpForPaymentGuardTest(t, "OFFICIALPAID", user.Id, PaymentProviderWechatOfficial)
+			alreadyDone, err := RechargeOfficialPay("OFFICIALPAID", PaymentProviderWechatOfficial, 999, "127.0.0.1")
+			require.NoError(t, err)
+			assert.False(t, alreadyDone)
+			assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, "OFFICIALPAID"))
+			assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
+
+			alreadyDone, err = RechargeOfficialPay("OFFICIALPAID", PaymentProviderWechatOfficial, 999, "127.0.0.1")
+			require.NoError(t, err)
+			assert.True(t, alreadyDone)
+			assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
 		})
 	}
 }

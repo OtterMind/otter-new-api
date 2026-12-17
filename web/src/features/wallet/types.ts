@@ -150,6 +150,10 @@ export interface TopupInfo {
   enable_waffo_pancake_topup?: boolean
   /** Minimum topup amount for Waffo Pancake */
   waffo_pancake_min_topup?: number
+  /** Whether WeChat Pay direct (QR code) topup is enabled */
+  enable_wechat_official_topup?: boolean
+  /** Whether Alipay direct (QR code) topup is enabled */
+  enable_alipay_official_topup?: boolean
   /** Whether redemption code usage is enabled */
   enable_redemption?: boolean
   /** Whether compliance confirmation has been completed */
@@ -287,3 +291,22 @@ export interface BillingHistoryResponse {
 export interface CompleteOrderRequest {
   trade_no: string
 }
+
+/**
+ * QR code order created by WeChat Pay / Alipay direct payment
+ */
+export interface OfficialPaymentOrder {
+  /** Order number used to poll the payment status */
+  trade_no: string
+  /** Content of the QR code the payer scans */
+  qr_code: string
+  /** Amount to pay in CNY, two decimals */
+  money: string
+}
+
+export type OfficialPaymentResponse = ApiResponse<OfficialPaymentOrder | string>
+
+export type TopupStatusResponse = ApiResponse<{
+  trade_no: string
+  status: string
+}>

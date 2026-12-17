@@ -1,0 +1,252 @@
+html:has(body.documentation) {
+  scroll-padding-top: 0;
+}
+.article-bar {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.tools,
+.tools button,
+.tools summary,
+.choices a,
+.end a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tools {
+  color: var(--docs-secondary);
+  font-size: 13px;
+  flex: none;
+}
+.tools button,
+.tools summary,
+.choices a {
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.tools .icon {
+  width: 15px;
+  height: 15px;
+}
+.tools button:hover,
+.tools summary:hover,
+.tools details[open] summary,
+.choices a:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.open {
+  position: relative;
+}
+.choices {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 175px;
+  background: var(--docs-panel);
+  box-shadow: var(--docs-shadow);
+  padding: 5px;
+  border: 1px solid var(--docs-line);
+  border-radius: 11px;
+  z-index: 5;
+  color: var(--ink);
+}
+.choices button,
+.choices a {
+  width: 100%;
+  padding: 9px 10px;
+  gap: 8px;
+  font-size: 14px;
+}
+.hero-content p {
+  max-width: 21em;
+  text-wrap: pretty;
+}
+.reference-content {
+  margin-top: 26px;
+}
+.reference-content section + section {
+  margin-top: 32px;
+}
+.reference-content section h2 {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.reference-content .repo {
+  margin-top: 17px;
+  border: 1px solid var(--docs-line);
+  border-radius: 11px;
+  text-decoration: none;
+  color: var(--ink);
+  padding: 13px 16px;
+  transition: border-color 0.2s;
+}
+.repo:hover {
+  border-color: var(--blue);
+}
+.repo > .icon {
+  margin-left: auto;
+  color: var(--blue);
+}
+.reference-content .card-icon .icon {
+  width: 19px;
+  height: 19px;
+}
+.reference-content .doc-card {
+  gap: 14px;
+}
+.reference-content .step-grid {
+  margin-top: 16px;
+}
+.step-grid .doc-card {
+  padding: 15px 16px;
+}
+.step-grid .doc-card:hover {
+  background: transparent;
+}
+.end {
+  margin-top: 36px;
+  padding: 20px 0 15px;
+  border-top: 1px solid var(--docs-line);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+}
+.end a:hover,
+footer a:hover {
+  text-decoration: underline;
+}
+footer {
+  font-size: 13px;
+  color: var(--docs-secondary);
+  line-height: 1.7;
+}
+footer a {
+  color: var(--blue);
+}
+#results p {
+  padding: 18px;
+  color: var(--docs-secondary);
+  text-align: center;
+}
+.search-field input {
+  font-size: 16px;
+}
+@media (max-width: 920px) {
+  .hero-content {
+    max-width: 85%;
+  }
+  .hero-content p {
+    max-width: 18em;
+  }
+}
+@media (max-width: 760px) {
+  .reference-content {
+    margin-top: 21px;
+  }
+  .reference-content section + section {
+    margin-top: 26px;
+  }
+  .sidebar {
+    z-index: 14;
+  }
+  .hero-content p {
+    max-width: 20em;
+  }
+  .step-grid .doc-card {
+    align-items: flex-start;
+    padding: 14px 12px;
+  }
+  .reference-content .doc-card {
+    gap: 10px;
+  }
+  .reference-content .repo {
+    padding: 11px 12px;
+  }
+  .hero-content h1 {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 540px) {
+  #copy span {
+    display: none;
+  }
+  .tools {
+    gap: 2px;
+  }
+  .tools .icon {
+    width: 17px;
+    height: 17px;
+  }
+  .hero-content {
+    max-width: 90%;
+  }
+  .hero-content p {
+    max-width: 15em;
+    line-height: 1.65;
+  }
+  .repo .card-content strong {
+    font-size: 15px;
+  }
+  .end {
+    font-size: 13px;
+  }
+  .doc-hero .docs-particles {
+    opacity: 0.62;
+  }
+}
+@media (max-width: 380px) {
+  .doc-hero {
+    padding: 17px;
+  }
+  .hero-content {
+    max-width: 100%;
+  }
+  .doc-hero .docs-particles {
+    opacity: 0.43;
+  }
+  .repo .card-icon {
+    height: 30px;
+    width: 30px;
+  }
+  .repo .card-content strong {
+    font-size: 14px;
+  }
+  .reference-content .repo {
+    padding: 10px 8px;
+  }
+  .end .icon {
+    display: none;
+  }
+}
+.reference-content p a {
+  white-space: nowrap;
+}
+.hero-content p {
+  max-width: 19.5em;
+}
+.docs-particles {
+  mask-image: linear-gradient(to right, transparent 0%, #0002 43%, #000 64%);
+}
+@media (max-width: 1050px) {
+  .docs-particles {
+    mask-image: linear-gradient(to right, transparent 18%, #0002 55%, #000 85%);
+  }
+}
+@media (max-width: 500px) {
+  .hero-content p {
+    max-width: 15em;
+  }
+  .docs-particles {
+    mask-image: linear-gradient(to right, transparent 20%, #0002 67%, #000 92%);
+  }
+}

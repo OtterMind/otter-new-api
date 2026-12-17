@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { Fragment, useMemo } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { HtmlContent } from '@/components/html-content'
@@ -54,11 +54,14 @@ function FooterLinkItem(props: { link: FooterLink }) {
   const isExternal = props.link.href.startsWith('http')
   const label = t(props.link.text)
 
-  if (isExternal) {
+  const isLandingPage = ['/about', '/about#features', '/contact'].includes(
+    props.link.href
+  )
+  if (isExternal || isLandingPage) {
     return (
       <a
         href={props.link.href}
-        target='_blank'
+        target={isExternal ? '_blank' : undefined}
         rel='noopener noreferrer'
         className='text-muted-foreground hover:text-foreground text-sm transition-colors duration-200'
       >
@@ -162,7 +165,7 @@ export function Footer(props: FooterProps) {
   const displayLogo = systemLogo || props.logo || '/logo.png'
   const displayName = systemName || props.name || 'New API'
   const isDemoSiteMode = Boolean(demoSiteEnabled)
-  const currentYear = new Date().getFullYear()
+  const [currentYear] = useState(() => new Date().getFullYear())
 
   const fallbackColumns = useMemo<FooterColumnProps[]>(
     () => [
@@ -171,15 +174,15 @@ export function Footer(props: FooterProps) {
         links: [
           {
             text: t('footer.columns.about.links.aboutProject'),
-            href: 'https://docs.newapi.pro/wiki/project-introduction/',
+            href: '/about',
           },
           {
             text: t('footer.columns.about.links.contact'),
-            href: 'https://docs.newapi.pro/support/community-interaction/',
+            href: '/contact',
           },
           {
             text: t('footer.columns.about.links.features'),
-            href: 'https://docs.newapi.pro/wiki/features-introduction/',
+            href: '/about#features',
           },
         ],
       },

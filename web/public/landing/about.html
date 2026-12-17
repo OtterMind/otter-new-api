@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>关于 Nubase · 项目介绍</title>
+    <meta
+      name="description"
+      content="了解 Nubase 大模型 API 网关、项目源码、开源许可与合作方式。"
+    />
+    <link rel="icon" href="/landing/assets/nubase-favicon.png" />
+    <link rel="stylesheet" href="/landing/styles.css" />
+    <link rel="stylesheet" href="/docs/docs.css" />
+    <link rel="stylesheet" href="/landing/about.css" />
+    <script src="/landing/header.js" defer></script>
+    <script src="/landing/particles.js" defer></script>
+    <script src="/landing/about.js" type="module"></script>
+  </head>
+  <body class="documentation" id="top">
+    <svg class="icon-library" aria-hidden="true">
+      <symbol id="ico-book-open" viewBox="0 0 24 24">
+        <path d="M12 5v16" />
+        <path
+          d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"
+        />
+      </symbol>
+      <symbol id="ico-search" viewBox="0 0 24 24">
+        <path d="m21 21-4.34-4.34" />
+        <circle cx="11" cy="11" r="8" />
+      </symbol>
+      <symbol id="ico-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-4" />
+        <path d="M12 8h.01" />
+      </symbol>
+      <symbol id="ico-layers" viewBox="0 0 24 24">
+        <path
+          d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+        />
+        <path
+          d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"
+        />
+        <path
+          d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"
+        />
+      </symbol>
+      <symbol id="ico-scale" viewBox="0 0 24 24">
+        <path d="M12 3v18" />
+        <path d="m19 8 3 8a5 5 0 0 1-6 0zV7" />
+        <path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1" />
+        <path d="m5 8 3 8a5 5 0 0 1-6 0zV7" />
+        <path d="M7 21h10" />
+      </symbol>
+      <symbol id="ico-git-pull-request" viewBox="0 0 24 24">
+        <circle cx="18" cy="18" r="3" />
+        <circle cx="6" cy="6" r="3" />
+        <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+        <line x1="6" x2="6" y1="9" y2="21" />
+      </symbol>
+      <symbol id="ico-handshake" viewBox="0 0 24 24">
+        <path d="m11 17 2 2a1 1 0 1 0 3-3" />
+        <path
+          d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"
+        />
+        <path d="m21 3 1 11h-2" />
+        <path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3" />
+        <path d="M3 4h8" />
+      </symbol>
+      <symbol id="ico-shield-check" viewBox="0 0 24 24">
+        <path
+          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+        />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="ico-chevron-right" viewBox="0 0 24 24">
+        <path d="m9 18 6-6-6-6" />
+      </symbol>
+      <symbol id="ico-copy" viewBox="0 0 24 24">
+        <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+      </symbol>
+      <symbol id="ico-ellipsis" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="19" cy="12" r="1" />
+        <circle cx="5" cy="12" r="1" />
+      </symbol>
+      <symbol id="ico-github" viewBox="0 0 24 24">
+        <path
+          d="M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5"
+        />
+      </symbol>
+      <symbol id="ico-download" viewBox="0 0 24 24">
+        <path d="M12 15V3" />
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <path d="m7 10 5 5 5-5" />
+      </symbol>
+      <symbol id="ico-link" viewBox="0 0 24 24">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path
+          d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+        />
+      </symbol>
+      <symbol id="ico-arrow-up-right" viewBox="0 0 24 24">
+        <path d="M7 7h10v10" />
+        <path d="M7 17 17 7" />
+      </symbol>
+      <symbol id="ico-chart-column" viewBox="0 0 24 24">
+        <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+        <path d="M18 17V9" />
+        <path d="M13 17V5" />
+        <path d="M8 17v-3" />
+      </symbol>
+      <symbol id="ico-arrow-up" viewBox="0 0 24 24">
+        <path d="m5 12 7-7 7 7" />
+        <path d="M12 19V5" />
+      </symbol>
+      <symbol id="ico-x" viewBox="0 0 24 24">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </symbol>
+    </svg>
+    <a class="skip-link" href="#content">跳到正文</a>
+    <svg
+      class="icon-library"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <symbol id="i-arrow" viewBox="0 0 24 24">
+        <path d="M5 12h14m-6-6 6 6-6 6"></path>
+      </symbol>
+      <symbol id="i-out" viewBox="0 0 24 24">
+        <path d="M7 17 17 7M7 7h10v10"></path>
+      </symbol>
+      <symbol id="i-book" viewBox="0 0 24 24">
+        <path
+          d="M12 7c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V6c-3-1-6-1-9 1Zm0 0v13"
+        ></path>
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4"></circle>
+        <path
+          d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
+        ></path>
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 15a8 8 0 0 1-11-11 9 9 0 1 0 11 11Z"></path>
+      </symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24">
+        <path
+          d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"
+        ></path>
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24">
+        <path d="M4 6h16M4 12h16M4 18h16"></path>
+      </symbol>
+      <symbol id="i-code" viewBox="0 0 24 24">
+        <path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"></path>
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6"></circle>
+        <path d="m16 16 4 4"></path>
+      </symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+        <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+      </symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"></path>
+      </symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24">
+        <path d="M4 4v16h16M8 15v-3m5 3V9m5 6V6"></path>
+      </symbol>
+      <symbol id="i-key" viewBox="0 0 24 24">
+        <circle cx="8" cy="9" r="4"></circle>
+        <path d="m11 12 8 8m-3-3 3-3m-1 5 3-3"></path>
+      </symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24">
+        <rect x="4" y="7" width="16" height="13" rx="3"></rect>
+        <path d="M12 7V3m-5 9v2m10-2v2m-8 3h6M2 12v4m20-4v4"></path>
+      </symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24">
+        <path
+          d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4L12 2Z"
+        ></path>
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="12" rx="2"></rect>
+        <path d="M16 4H6a2 2 0 0 0-2 2v10"></path>
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="m5 12 4 4L19 6"></path>
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6"></path>
+      </symbol>
+    </svg>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="/"
+          ><img
+            src="/landing/assets/nubase-mark.webp"
+            alt=""
+            width="28"
+            height="28"
+          /><span>Nubase</span></a
+        >
+        <div class="header-controls">
+          <nav class="desktop-nav" aria-label="主导航">
+            <a href="/">主页</a>
+            <a href="/dashboard">控制台</a>
+            <a href="/pricing">模型广场</a>
+            <a href="/docs/zh-CN/">文档</a>
+            <a href="/about" aria-current="page">关于</a>
+          </nav>
+          <div class="header-tools">
+            <details class="header-menu">
+              <summary aria-label="切换主题">
+                <svg class="icon theme-icon"><use href="#i-sun"></use></svg>
+              </summary>
+              <div class="popover">
+                <button type="button" data-theme-choice="light">浅色</button>
+                <button type="button" data-theme-choice="dark">深色</button>
+                <button type="button" data-theme-choice="system">
+                  跟随系统
+                </button>
+              </div>
+            </details>
+            <details class="header-menu desktop-tool">
+              <summary aria-label="公告">
+                <svg class="icon"><use href="#i-bell"></use></svg>
+              </summary>
+              <div class="popover notice-popover">
+                <strong>公告</strong>
+                <p data-notice>正在加载…</p>
+              </div>
+            </details>
+            <a class="header-contact" href="/contact">联系我们</a>
+            <a class="header-login" href="/sign-in">登录</a>
+            <details class="header-menu mobile-menu">
+              <summary aria-label="打开菜单">
+                <svg class="icon"><use href="#i-menu"></use></svg>
+              </summary>
+              <nav class="popover" aria-label="移动端主导航">
+                <a href="/">主页</a>
+                <a href="/dashboard">控制台</a>
+                <a href="/pricing">模型广场</a>
+                <a href="/docs/zh-CN/">文档</a>
+                <a href="/about" aria-current="page">关于</a>
+                <a href="/sign-in">登录</a>
+              </nav>
+            </details>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="docs-mobile-bar">
+      <button
+        class="docs-menu-button"
+        type="button"
+        aria-label="打开本页目录"
+        aria-controls="docs-sidebar"
+        aria-expanded="false"
+        data-menu
+      >
+        <svg
+          class="icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M9 4v16"></path></svg
+        ><span>本页目录</span>
+      </button>
+      <button
+        class="docs-mobile-search"
+        type="button"
+        aria-haspopup="dialog"
+        aria-label="搜索本页"
+        data-search
+      >
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <use href="#i-search"></use>
+        </svg>
+      </button>
+    </div>
+    <div class="docs-layout">
+      <aside class="sidebar" id="docs-sidebar" aria-label="关于页目录">
+        <p class="sidebar-title">
+          <svg class="icon" aria-hidden="true">
+            <use href="#ico-book-open" />
+          </svg>
+          本页目录
+        </p>
+        <button
+          class="docs-search"
+          type="button"
+          aria-haspopup="dialog"
+          data-search
+        >
+          <svg class="icon" aria-hidden="true"><use href="#ico-search" /></svg>
+          <span>搜索本页</span><kbd aria-hidden="true">⌘ K</kbd>
+        </button>
+        <nav aria-label="关于 Nubase">
+          <div class="category-list">
+            <a href="#overview" class="category-link" aria-current="location"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-info" />
+              </svg>
+              <span>项目概述</span></a
+            >
+            <a href="#features" class="category-link"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-layers" />
+              </svg>
+              <span>核心特性</span></a
+            >
+            <a href="#license" class="category-link"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-scale" />
+              </svg>
+              <span>开源许可</span></a
+            >
+            <a href="#contribute" class="category-link"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-git-pull-request" />
+              </svg>
+              <span>参与贡献</span></a
+            >
+            <a href="#business" class="category-link"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-handshake" />
+              </svg>
+              <span>商业合作</span></a
+            >
+            <a href="#disclaimer" class="category-link"
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-shield-check" />
+              </svg>
+              <span>免责声明</span></a
+            >
+          </div>
+        </nav>
+      </aside>
+      <main id="content" tabindex="-1">
+        <div class="article-bar">
+          <nav class="breadcrumbs" aria-label="当前位置">
+            <a href="/">主页</a
+            ><svg class="icon" aria-hidden="true">
+              <use href="#ico-chevron-right" />
+            </svg>
+            <span aria-current="page">关于 Nubase</span>
+          </nav>
+          <div class="tools">
+            <button id="copy" aria-label="复制 Markdown" title="复制 Markdown">
+              <svg class="icon" aria-hidden="true">
+                <use href="#ico-copy" />
+              </svg>
+              <span>复制 Markdown</span>
+            </button>
+            <details class="open">
+              <summary aria-label="更多操作" title="更多操作">
+                <svg class="icon" aria-hidden="true">
+                  <use href="#ico-ellipsis" />
+                </svg>
+              </summary>
+              <div class="choices">
+                <a
+                  href="https://github.com/OtterMind/otter-new-api"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  ><svg class="icon" aria-hidden="true">
+                    <use href="#ico-github" />
+                  </svg>
+                  查看项目仓库</a
+                >
+                <button id="download">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#ico-download" />
+                  </svg>
+                  下载 Markdown
+                </button>
+                <button id="copyurl">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="#ico-link" />
+                  </svg>
+                  复制页面链接
+                </button>
+              </div>
+            </details>
+          </div>
+        </div>
+        <div class="doc-hero" data-particle-region>
+          <canvas class="docs-particles" aria-hidden="true"></canvas>
+          <div class="hero-content">
+            <h1>关于 Nubase</h1>
+            <p>
+              Nubase 让团队用一套 API
+              调用多种模型，在同一个控制台管理权限、用量和费用。
+            </p>
+          </div>
+        </div>
+        <article class="reference-content">
+          <section>
+            <h2 id="overview">项目概述</h2>
+            <p>
+              Nubase 是面向开发者和企业团队的大模型 API 网关。你可以在<a
+                href="/pricing"
+                >模型广场</a
+              >比较 DeepSeek、通义千问、Kimi 等模型，在<a href="/playground"
+                >游乐场</a
+              >测试效果，再将选好的模型接入应用。
+            </p>
+            <a
+              class="repo doc-card"
+              href="https://github.com/OtterMind/otter-new-api"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="card-icon"
+                ><svg class="icon" aria-hidden="true">
+                  <use href="#ico-github" /></svg></span
+              ><span class="card-content"
+                ><strong>OtterMind/otter-new-api</strong
+                ><span>Nubase 的 GitHub 仓库</span></span
+              ><svg class="icon" aria-hidden="true">
+                <use href="#ico-arrow-up-right" />
+              </svg>
+            </a>
+          </section>
+          <section>
+            <h2 id="features">核心特性</h2>
+            <div class="step-grid">
+              <div class="doc-card">
+                <span class="card-icon"
+                  ><svg class="icon" aria-hidden="true">
+                    <use href="#ico-layers" /></svg></span
+                ><span class="card-content"
+                  ><strong>多模型接入</strong
+                  ><span
+                    >Nubase 提供兼容 OpenAI
+                    的接口，支持对话、图像、语音和视频等任务。切换兼容模型时，可以沿用现有的客户端。</span
+                  ></span
+                >
+              </div>
+              <div class="doc-card">
+                <span class="card-icon"
+                  ><svg class="icon" aria-hidden="true">
+                    <use href="#ico-shield-check" /></svg></span
+                ><span class="card-content"
+                  ><strong>项目权限控制</strong
+                  ><span
+                    >团队可以为每个应用分配独立密钥，分别设置可用模型和调用额度，隔离测试与生产环境。</span
+                  ></span
+                >
+              </div>
+              <div class="doc-card">
+                <span class="card-icon"
+                  ><svg class="icon" aria-hidden="true">
+                    <use href="#ico-chart-column" /></svg></span
+                ><span class="card-content"
+                  ><strong>用量与成本分析</strong
+                  ><span
+                    >在同一处按时间、模型和密钥查看请求记录，了解各个应用的
+                    Token 消耗和费用变化。</span
+                  ></span
+                >
+              </div>
+            </div>
+          </section>
+          <section>
+            <h2 id="license">开源许可</h2>
+            <p>
+              Nubase 网关采用
+              <a
+                href="https://github.com/OtterMind/otter-new-api/blob/main/LICENSE"
+                target="_blank"
+                rel="noopener noreferrer"
+                >GNU AGPLv3</a
+              >
+              开源许可证。修改代码并通过网络提供服务时，请留意<a
+                href="https://github.com/OtterMind/otter-new-api/blob/main/LICENSE#L540"
+                target="_blank"
+                rel="noopener noreferrer"
+                >第 13 条</a
+              >关于提供对应源代码的要求。
+            </p>
+            <p>
+              项目署名与附加条款详见
+              <a
+                href="https://github.com/OtterMind/otter-new-api/blob/main/NOTICE"
+                target="_blank"
+                rel="noopener noreferrer"
+                >NOTICE</a
+              >。其他开源组件的许可信息见<a
+                href="https://github.com/OtterMind/otter-new-api/blob/main/THIRD-PARTY-LICENSES.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                >第三方许可清单</a
+              >。
+            </p>
+          </section>
+          <section>
+            <h2 id="contribute">参与贡献</h2>
+            <p>
+              想为 Nubase 贡献代码？从<a
+                href="https://github.com/OtterMind/otter-new-api/blob/main/README.zh_CN.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                >仓库中文说明</a
+              >了解项目结构和开发环境。提交改动前，请先查看<a
+                href="https://github.com/OtterMind/otter-new-api/pulls"
+                target="_blank"
+                rel="noopener noreferrer"
+                >已有的拉取请求</a
+              >，避免重复工作。
+            </p>
+          </section>
+          <section>
+            <h2 id="business">商业合作</h2>
+            <p>
+              Nubase
+              为企业团队提供模型接入和用量评估支持。如果你正在评估并发需求、接入成本或部署方案，可以<a
+                href="/contact"
+                >联系 Nubase 团队</a
+              >，介绍应用场景、预计用量和上线时间。
+            </p>
+          </section>
+          <section>
+            <h2 id="disclaimer">免责声明</h2>
+            <p>
+              请仅接入已获授权的模型服务，遵守服务提供商的条款和适用的法律法规。请妥善保管密钥，并确认提交的数据符合业务要求。
+            </p>
+            <p>
+              模型输出可能包含错误，用于重要决策或对外发布前请先核实。有关
+              Nubase 开源代码的担保与责任限制，请参阅<a
+                href="https://github.com/OtterMind/otter-new-api/blob/main/LICENSE"
+                target="_blank"
+                rel="noopener noreferrer"
+                >许可证原文</a
+              >。
+            </p>
+          </section>
+        </article>
+        <div class="end">
+          <a href="/docs/zh-CN/"
+            ><svg class="icon" aria-hidden="true">
+              <use href="#ico-book-open" />
+            </svg>
+            阅读 Nubase 文档</a
+          ><a href="#top"
+            >返回顶部
+            <svg class="icon" aria-hidden="true">
+              <use href="#ico-arrow-up" /></svg
+          ></a>
+        </div>
+        <footer>
+          <p>
+            开源致谢 ·
+            <a
+              href="https://github.com/QuantumNous/new-api"
+              target="_blank"
+              rel="noopener noreferrer"
+              >上游项目</a
+            >
+          </p>
+          <p>Frontend design and development by New API contributors.</p>
+          <p>Copyright © QuantumNous and contributors.</p>
+        </footer>
+      </main>
+    </div>
+    <dialog class="search-dialog" aria-label="搜索本页">
+      <div class="search-field">
+        <svg class="icon" aria-hidden="true"><use href="#ico-search" /></svg>
+        <input
+          type="search"
+          autocomplete="off"
+          placeholder="搜索关于 Nubase 的内容…"
+          aria-label="搜索本页"
+        /><button class="icon-button" aria-label="关闭搜索" id="dismiss">
+          <svg class="icon" aria-hidden="true"><use href="#ico-x" /></svg>
+        </button>
+      </div>
+      <div id="results" class="search-results"></div>
+    </dialog>
+    <div class="toast" role="status" hidden></div>
+  </body>
+</html>

@@ -16,10 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { About } from '@/features/about'
 
+// The Go and Rsbuild servers serve /about as a standalone document.
+// Retain the configured About component only for hosts serving the SPA directly.
+const loadedAsAbout = ['/about', '/about/'].includes(window.location.pathname)
+
 export const Route = createFileRoute('/about/')({
+  beforeLoad: ({ preload, location }) => {
+    if (!preload && !loadedAsAbout) {
+      throw redirect({ href: location.href, reloadDocument: true })
+    }
+  },
   component: About,
 })

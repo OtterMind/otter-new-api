@@ -19,6 +19,10 @@ func TestLandingPageResolution(t *testing.T) {
 	r.NoRoute(landingPage, func(c *gin.Context) { c.String(200, c.Request.URL.Path) })
 	for _, test := range []struct{ url, want string }{
 		{"/?aff=demo", "/landing/home.html"},
+		{"/about", "/landing/about.html"},
+		{"/about/", "/landing/about.html"},
+		{"/about?from=nav", "/landing/about.html"},
+		{"/api/about", "/api/about"},
 		{"/contact", "/landing/contact.html"},
 		{"/contact/", "/landing/contact.html"},
 		{"/sign-in?redirect=/dashboard", "/sign-in"},

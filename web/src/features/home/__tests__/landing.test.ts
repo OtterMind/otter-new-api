@@ -54,7 +54,7 @@ it('serves Chinese documents and their search targets from the build', () => {
 })
 
 it('links the public pages to local assets and real account routes', () => {
-  for (const file of ['home', 'contact']) {
+  for (const file of ['home', 'contact', 'about']) {
     const page = new DOMParser().parseFromString(
       read(`landing/${file}.html`),
       'text/html'
@@ -68,8 +68,39 @@ it('links the public pages to local assets and real account routes', () => {
       'script[src], img[src],link[rel=stylesheet]'
     )) {
       const path = asset.getAttribute('src') ?? asset.getAttribute('href') ?? ''
-      expect(path).toMatch(/^\/landing\//)
+      expect(path).toMatch(/^\/(landing|docs)\//)
       expect(existsSync(join(root, path)), path).toBe(true)
     }
   }
+})
+
+it('keeps the About page navigation local to the project and its six sections', () => {
+  const page = new DOMParser().parseFromString(
+    read('landing/about.html'),
+    'text/html'
+  )
+  expect(page.querySelector('h1')?.textContent).toBe('关于 Nubase')
+  expect(
+    page.querySelector('.desktop-nav [aria-current="page"]')?.textContent
+  ).toBe('关于')
+  const links = [...page.querySelectorAll<HTMLAnchorElement>('.sidebar nav a')]
+  expect(links.map((a) => a.getAttribute('href'))).toEqual([
+    '#overview',
+    '#features',
+    '#license',
+    '#contribute',
+    '#business',
+    '#disclaimer',
+  ])
+  for (const link of links) {
+    const id = link.hash
+    expect(page.querySelector(id)?.textContent).toBe(link.textContent?.trim())
+  }
+  expect(page.querySelector('article a.repo')?.getAttribute('href')).toBe(
+    'https://github.com/OtterMind/otter-new-api'
+  )
+  expect(page.querySelector('.sidebar [data-search]')?.textContent).toContain(
+    '搜索本页'
+  )
+  expect(page.querySelector('iframe')).toBeNull()
 })

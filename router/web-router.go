@@ -61,6 +61,8 @@ func landingPage(c *gin.Context) {
 	switch u.Path {
 	case "/":
 		u.Path = "/landing/home.html"
+	case "/about", "/about/":
+		u.Path = "/landing/about.html"
 	case "/contact", "/contact/":
 		u.Path = "/landing/contact.html"
 	case "/docs", "/docs/":

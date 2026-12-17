@@ -78,6 +78,10 @@ export default defineConfig(({ envMode }) => {
             case '/':
               req.url = '/landing/home.html'
               break
+            case '/about':
+            case '/about/':
+              req.url = '/landing/about.html'
+              break
             case '/contact':
             case '/contact/':
               req.url = '/landing/contact.html'

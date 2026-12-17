@@ -236,6 +236,21 @@ func appendTaskLogInfo(task *model.Task, other *model.LogOther) {
 	if task.PrivateData.Execution != nil {
 		AppendTaskPluginAuditInfo(other, task.PrivateData.Execution.TaskPlugin)
 	}
+	if task.CredentialVersionID > 0 {
+		other.SetAdmin("credential_version_id", task.CredentialVersionID)
+	}
+	if task.PrivateData.CredentialPoolID > 0 {
+		other.SetAdmin("credential_pool_id", task.PrivateData.CredentialPoolID)
+	}
+	if task.PrivateData.CredentialSlotID > 0 {
+		other.SetAdmin("credential_slot_id", task.PrivateData.CredentialSlotID)
+	}
+	if task.PrivateData.CredentialAccountRef != "" {
+		other.SetAdmin("credential_account_ref", task.PrivateData.CredentialAccountRef)
+	}
+	if task.OperationID != "" {
+		other.SetAdmin("operation_id", task.OperationID)
+	}
 	if task.PrivateData.UpstreamTaskID == "" && task.PrivateData.NodeName == "" {
 		return
 	}
@@ -385,12 +400,11 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	})
 }
 
-// RecalculateTaskQuotaByTokens 根据实际 token 消耗重新计费（异步差额结算）。
-// 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
-// 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
-func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) bool {
+// evaluateTokenRecalculationQuota computes the token-based final quota and log
+// message using the task's frozen billing snapshot without mutating funds.
+func evaluateTokenRecalculationQuota(task *model.Task, totalTokens int) (int, *common.Message, *common.QuotaClamp, bool) {
 	if totalTokens <= 0 {
-		return false
+		return 0, nil, nil, false
 	}
 
 	modelName := taskModelName(task)
@@ -406,13 +420,13 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		var configured bool
 		modelRatio, configured, _ = ratio_setting.GetModelRatio(modelName)
 		if !configured {
-			return false
+			return 0, nil, nil, false
 		}
 		group := task.Group
 		if group == "" {
 			user, err := model.GetUserById(task.UserId, false)
 			if err != nil || user.Group == "" {
-				return false
+				return 0, nil, nil, false
 			}
 			group = user.Group
 		}
@@ -422,7 +436,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		}
 	}
 	if modelRatio <= 0 {
-		return false
+		return 0, nil, nil, false
 	}
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
@@ -440,6 +454,16 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		"group_ratio":      fmt.Sprintf("%.2f", finalGroupRatio),
 		"other_multiplier": fmt.Sprintf("%.4f", otherMultiplier*userModelDiscount),
 	})
+	return actualQuota, reason, clamp, true
+}
+
+// RecalculateTaskQuotaByTokens settles the difference between the reservation
+// and actual token usage against the original funding source.
+func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) bool {
+	actualQuota, reason, clamp, ok := evaluateTokenRecalculationQuota(task, totalTokens)
+	if !ok {
+		return false
+	}
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
 	return true
 }

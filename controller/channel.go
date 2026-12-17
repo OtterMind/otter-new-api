@@ -79,6 +79,150 @@ func clearChannelInfo(channel *model.Channel) {
 	}
 }
 
+func isPooledChannel(channel *model.Channel) bool {
+	return channel != nil && (channel.IsPooled() || channel.CredentialPoolID != nil)
+}
+
+func channelEffectiveOriginURL(channel *model.Channel) string {
+	if channel == nil {
+		return ""
+	}
+	baseURL := strings.TrimSpace(channel.GetBaseURL())
+	if baseURL == "" {
+		baseURL = strings.TrimSpace(constant.GetChannelBaseURL(channel.Type))
+	}
+	return baseURL
+}
+
+func hasHostHeaderOverride(headers http.Header) bool {
+	for name := range headers {
+		if strings.EqualFold(strings.TrimSpace(name), "host") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasHostHeaderOverrideJSON(raw *string) bool {
+	if raw == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" || trimmed == "{}" {
+		return false
+	}
+	var overrideMap map[string]any
+	if err := common.UnmarshalJsonStr(trimmed, &overrideMap); err != nil {
+		return true
+	}
+	return mapHasHostHeaderKey(overrideMap)
+}
+
+func mapHasHostHeaderKey(m map[string]any) bool {
+	for name, val := range m {
+		if strings.EqualFold(strings.TrimSpace(name), "host") {
+			return true
+		}
+		if nested, ok := val.(map[string]any); ok && mapHasHostHeaderKey(nested) {
+			return true
+		}
+		if list, ok := val.([]any); ok {
+			for _, item := range list {
+				if nested, ok := item.(map[string]any); ok && mapHasHostHeaderKey(nested) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasPooledDestinationOverride(channel *model.Channel) bool {
+	if channel == nil {
+		return false
+	}
+	if hasHostHeaderOverrideJSON(channel.HeaderOverride) {
+		return true
+	}
+	otherSettings := channel.GetOtherSettings()
+	if otherSettings.AdvancedCustom == nil {
+		return false
+	}
+	for _, route := range otherSettings.AdvancedCustom.Routes {
+		upstreamPath := strings.TrimSpace(route.UpstreamPath)
+		if upstreamPath == "" {
+			continue
+		}
+		// Reject absolute or scheme-relative custom targets on pooled channels so
+		// credentials cannot be redirected away from the pool-authorized origin.
+		if !strings.HasPrefix(upstreamPath, "/") || strings.HasPrefix(upstreamPath, "//") {
+			return true
+		}
+	}
+	return false
+}
+
+func validatePooledChannelTargetRequest(channel *model.Channel, selected *service.SelectedCredential, targetURL string, headers http.Header) error {
+	if !isPooledChannel(channel) {
+		return nil
+	}
+	if !channel.IsPooled() || !common.CredentialPoolEnabled {
+		return service.ErrCredentialPoolUnavailable
+	}
+	if hasHostHeaderOverride(headers) {
+		return service.ErrCredentialPoolOriginDenied
+	}
+	expectedOrigin := ""
+	if selected != nil {
+		expectedOrigin = strings.TrimSpace(selected.Origin)
+	}
+	if expectedOrigin == "" {
+		var err error
+		expectedOrigin, err = service.CanonicalOrigin(channelEffectiveOriginURL(channel))
+		if err != nil || expectedOrigin == "" {
+			return service.ErrCredentialPoolOriginDenied
+		}
+	}
+	targetOrigin, err := service.CanonicalOrigin(targetURL)
+	if err != nil || targetOrigin == "" || targetOrigin != expectedOrigin {
+		return service.ErrCredentialPoolOriginDenied
+	}
+	return nil
+}
+
+func noRedirectHTTPClient(client *http.Client) *http.Client {
+	if client == nil {
+		return nil
+	}
+	cloned := *client
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &cloned
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func resolveOllamaChannelKey(channel *model.Channel, baseURL string) (string, error) {
+	if isPooledChannel(channel) {
+		key, selected, err := service.ResolveChannelManagementCredential(channel, "")
+		if err != nil {
+			return "", err
+		}
+		if err := validatePooledChannelTargetRequest(channel, selected, baseURL, nil); err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(key), nil
+	}
+	return strings.Split(channel.Key, "\n")[0], nil
+}
+
 func channelIDsFromChannels(channels []*model.Channel) []int {
 	ids := make([]int, 0, len(channels))
 	for _, channel := range channels {
@@ -345,6 +489,9 @@ func applyFetchModelsHeaderOverrides(channel *model.Channel, key string, headers
 		return err
 	}
 	for name, value := range overrides {
+		if isPooledChannel(channel) && strings.EqualFold(strings.TrimSpace(name), "host") {
+			return service.ErrCredentialPoolOriginDenied
+		}
 		headers.Set(name, value)
 	}
 
@@ -361,6 +508,10 @@ func FetchUpstreamModels(c *gin.Context) {
 	channel, err := model.GetChannelById(id, true)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
 		return
 	}
 
@@ -539,6 +690,11 @@ func GetChannelKey(c *gin.Context) {
 	}
 	if err != nil {
 		writeSecurityOperationError(c, err)
+		return
+	}
+	// Never expose legacy plaintext keys for pooled channels, even when the pool feature is disabled.
+	if isPooledChannel(channel) {
+		common.ApiErrorT(c, "Unsupported operation")
 		return
 	}
 
@@ -752,6 +908,10 @@ func RefreshCodexChannelCredential(c *gin.Context) {
 		common.ApiError(c, fmt.Errorf("invalid channel id: %w", err))
 		return
 	}
+	if existing, lookupErr := model.GetChannelById(channelId, false); lookupErr == nil && isPooledChannel(existing) {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
@@ -825,6 +985,19 @@ func AddChannel(c *gin.Context) {
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	// Pool bindings and routing state are managed only by operator pool commands, never via web channel creation.
+	if addChannelRequest.Channel != nil &&
+		(addChannelRequest.Channel.CredentialPoolID != nil ||
+			addChannelRequest.Channel.FixedSlotID != nil ||
+			strings.TrimSpace(addChannelRequest.Channel.RoutingState) != "") {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if addChannelRequest.Channel != nil {
+		addChannelRequest.Channel.CredentialPoolID = nil
+		addChannelRequest.Channel.FixedSlotID = nil
+		addChannelRequest.Channel.RoutingState = ""
 	}
 
 	// Binding a plugin needs the same permission on a New API channel as the
@@ -1145,6 +1318,19 @@ func EditTagChannels(c *gin.Context) {
 			return
 		}
 		channelTag.HeaderOverride = common.GetPointer[string](trimmed)
+		if hasHostHeaderOverrideJSON(channelTag.HeaderOverride) {
+			taggedChannels, tagErr := model.GetChannelsByTag(channelTag.Tag, false, false)
+			if tagErr != nil {
+				common.ApiError(c, tagErr)
+				return
+			}
+			for _, tagged := range taggedChannels {
+				if isPooledChannel(tagged) {
+					common.ApiErrorT(c, "Invalid parameters")
+					return
+				}
+			}
+		}
 	}
 	err = model.EditChannelByTag(channelTag.Tag, channelTag.NewTag, channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.ParamOverride, channelTag.HeaderOverride)
 	if err != nil {
@@ -1236,6 +1422,9 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	requestedPoolID := channel.CredentialPoolID
+	requestedFixedSlotID := channel.FixedSlotID
+	requestedRoutingState := channel.RoutingState
 	clearChannelReadOnlyFields(&channel, requestData)
 
 	if channel.Type == constant.ChannelTypeTaskPlugin &&
@@ -1281,8 +1470,49 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 
-	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
+	// Reject attempts to set or change operator-managed pool bindings or routing state via web edits.
+	if _, ok := requestData["credential_pool_id"]; ok && !equalInt64Ptr(requestedPoolID, originChannel.CredentialPoolID) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if _, ok := requestData["fixed_slot_id"]; ok && !equalInt64Ptr(requestedFixedSlotID, originChannel.FixedSlotID) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if _, ok := requestData["routing_state"]; ok && strings.TrimSpace(requestedRoutingState) != originChannel.RoutingState {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+
+	// Always copy the original ChannelInfo and pool bindings so web edits cannot
+	// overwrite operator-managed pool references.
 	channel.ChannelInfo = originChannel.ChannelInfo
+	channel.CredentialPoolID = originChannel.CredentialPoolID
+	channel.FixedSlotID = originChannel.FixedSlotID
+	channel.RoutingState = originChannel.RoutingState
+
+	if isPooledChannel(originChannel) {
+		if _, hasKey := requestData["key"]; hasKey && channel.Key != "" {
+			common.ApiErrorT(c, "Unsupported operation")
+			return
+		}
+		if channel.KeyMode != nil {
+			common.ApiErrorT(c, "Unsupported operation")
+			return
+		}
+		if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
+			common.ApiErrorT(c, "Unsupported operation")
+			return
+		}
+		if _, hasHeaderOverride := requestData["header_override"]; hasHeaderOverride && hasHostHeaderOverrideJSON(channel.HeaderOverride) {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		if _, hasSettings := requestData["settings"]; hasSettings && hasPooledDestinationOverride(&channel.Channel) {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+	}
 
 	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
 		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
@@ -1425,6 +1655,9 @@ func UpdateChannel(c *gin.Context) {
 	var keyBefore, keyAfter string
 	if keyChanged {
 		stored, err := model.UpdateChannelLocked(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			next, err := nextKey(stored.Key)
 			if err != nil {
 				return err
@@ -1585,6 +1818,16 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 		savedChannel, err := model.GetChannelById(req.ChannelID, true)
 		if err != nil {
 			return nil, err
+		}
+		if isPooledChannel(savedChannel) {
+			if !common.CredentialPoolEnabled {
+				return nil, common.NewMessage("Unsupported operation")
+			}
+			// Fail closed on any request-supplied destination, route, header, proxy,
+			// or key override when previewing a pooled channel.
+			if req.BaseURL != nil || req.AdvancedCustom != nil || req.HeaderOverride != nil || req.Proxy != nil || req.Key != "" {
+				return nil, common.NewMessage("Unsupported operation")
+			}
 		}
 		if savedChannel.Type != constant.ChannelTypeAdvancedCustom {
 			return nil, fmt.Errorf("channel %d is not an advanced custom channel", req.ChannelID)
@@ -1844,6 +2087,10 @@ func CopyChannel(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "task plugin channels require the task_plugin.bind permission"})
 		return
 	}
+	if isPooledChannel(origin) {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
 
 	// clone channel
 	clone := *origin // shallow copy is sufficient as we will overwrite primitives
@@ -1856,6 +2103,9 @@ func CopyChannel(c *gin.Context) {
 		clone.Balance = 0
 		clone.UsedQuota = 0
 	}
+	clone.CredentialPoolID = nil
+	clone.FixedSlotID = nil
+	clone.RoutingState = ""
 	service.DropPluginCredentials(&clone)
 
 	if err := clone.ValidateSettings(); err != nil {
@@ -1929,6 +2179,11 @@ func ManageMultiKeys(c *gin.Context) {
 	channel, err := model.GetChannelById(request.ChannelId, true)
 	if err != nil {
 		common.ApiErrorT(c, "Channel does not exist")
+		return
+	}
+	// Never expose or mutate legacy keys through multi-key management on pooled channels.
+	if isPooledChannel(channel) {
+		common.ApiErrorT(c, "Unsupported operation")
 		return
 	}
 
@@ -2080,6 +2335,9 @@ func ManageMultiKeys(c *gin.Context) {
 
 		shouldCloseWebSocket := false
 		err = saveManagedKeyStatus(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			if stored.ChannelInfo.MultiKeyStatusList == nil {
 				stored.ChannelInfo.MultiKeyStatusList = make(map[int]int)
 			}
@@ -2119,6 +2377,9 @@ func ManageMultiKeys(c *gin.Context) {
 		}
 
 		err = saveManagedKeyStatus(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			// 从状态列表中删除该密钥的记录，使其回到默认启用状态
 			delete(stored.ChannelInfo.MultiKeyStatusList, keyIndex)
 			delete(stored.ChannelInfo.MultiKeyDisabledTime, keyIndex)
@@ -2139,6 +2400,9 @@ func ManageMultiKeys(c *gin.Context) {
 		// 清空所有禁用状态，使所有密钥回到默认启用状态
 		var enabledCount int
 		err = saveManagedKeyStatus(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			enabledCount = len(stored.ChannelInfo.MultiKeyStatusList)
 			stored.ChannelInfo.MultiKeyStatusList = make(map[int]int)
 			stored.ChannelInfo.MultiKeyDisabledTime = make(map[int]int64)
@@ -2160,6 +2424,9 @@ func ManageMultiKeys(c *gin.Context) {
 		var disabledCount int
 		shouldCloseWebSocket := false
 		err = saveManagedKeyStatus(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			if stored.ChannelInfo.MultiKeyStatusList == nil {
 				stored.ChannelInfo.MultiKeyStatusList = make(map[int]int)
 			}
@@ -2213,6 +2480,9 @@ func ManageMultiKeys(c *gin.Context) {
 		var keyBefore string
 		shouldCloseWebSocket := false
 		stored, err := model.UpdateChannelLocked(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			if keyIndex < 0 || keyIndex >= stored.ChannelInfo.MultiKeySize {
 				return common.NewMessage("Key index out of range")
 			}
@@ -2284,6 +2554,9 @@ func ManageMultiKeys(c *gin.Context) {
 		var deletedCount int
 		shouldCloseWebSocket := false
 		stored, err := model.UpdateChannelLocked(channel.Id, func(stored *model.Channel) error {
+			if isPooledChannel(stored) {
+				return common.NewMessage("Unsupported operation")
+			}
 			keyBefore = stored.Key
 			keys := stored.GetKeys()
 			var remainingKeys []string
@@ -2401,17 +2674,26 @@ func OllamaPullModel(c *gin.Context) {
 		return
 	}
 
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
+
 	baseURL := constant.GetChannelBaseURL(channel.Type)
 	if channel.GetBaseURL() != "" {
 		baseURL = channel.GetBaseURL()
 	}
 
-	key := strings.Split(channel.Key, "\n")[0]
+	key, err := resolveOllamaChannelKey(channel, baseURL)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	err = ollama.PullOllamaModel(baseURL, key, req.ModelName)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("Failed to pull model: %s", common.PublicError(err)),
+			"message": fmt.Sprintf("Failed to pull model: %s", service.ScrubSecretFromText(common.PublicError(err).Error(), key)),
 		})
 		return
 	}
@@ -2464,9 +2746,20 @@ func OllamaPullModelStream(c *gin.Context) {
 		return
 	}
 
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
+
 	baseURL := constant.GetChannelBaseURL(channel.Type)
 	if channel.GetBaseURL() != "" {
 		baseURL = channel.GetBaseURL()
+	}
+
+	key, err := resolveOllamaChannelKey(channel, baseURL)
+	if err != nil {
+		common.ApiError(c, err)
+		return
 	}
 
 	// 设置 SSE 头部
@@ -2474,8 +2767,6 @@ func OllamaPullModelStream(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("Access-Control-Allow-Origin", "*")
-
-	key := strings.Split(channel.Key, "\n")[0]
 
 	// 创建进度回调函数
 	progressCallback := func(progress ollama.OllamaPullResponse) {
@@ -2490,7 +2781,7 @@ func OllamaPullModelStream(c *gin.Context) {
 
 	if err != nil {
 		errorData, _ := common.Marshal(gin.H{
-			"error": common.PublicError(err).Error(),
+			"error": service.ScrubSecretFromText(common.PublicError(err).Error(), key),
 		})
 		fmt.Fprintf(c.Writer, "data: %s\n\n", string(errorData))
 	} else {
@@ -2547,17 +2838,26 @@ func OllamaDeleteModel(c *gin.Context) {
 		return
 	}
 
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
+
 	baseURL := constant.GetChannelBaseURL(channel.Type)
 	if channel.GetBaseURL() != "" {
 		baseURL = channel.GetBaseURL()
 	}
 
-	key := strings.Split(channel.Key, "\n")[0]
+	key, err := resolveOllamaChannelKey(channel, baseURL)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	err = ollama.DeleteOllamaModel(baseURL, key, req.ModelName)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("Failed to delete model: %s", common.PublicError(err)),
+			"message": fmt.Sprintf("Failed to delete model: %s", service.ScrubSecretFromText(common.PublicError(err).Error(), key)),
 		})
 		return
 	}
@@ -2596,15 +2896,24 @@ func OllamaVersion(c *gin.Context) {
 		return
 	}
 
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
+
 	baseURL := constant.GetChannelBaseURL(channel.Type)
 	if channel.GetBaseURL() != "" {
 		baseURL = channel.GetBaseURL()
 	}
 
-	key := strings.Split(channel.Key, "\n")[0]
+	key, err := resolveOllamaChannelKey(channel, baseURL)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	version, err := ollama.FetchOllamaVersion(baseURL, key)
 	if err != nil {
-		common.ApiErrorT(c, "Failed to fetch Ollama version: {{error}}", map[string]any{"error": err.Error()})
+		common.ApiErrorT(c, "Failed to fetch Ollama version: {{error}}", map[string]any{"error": service.ScrubSecretFromText(common.PublicError(err).Error(), key)})
 		return
 	}
 

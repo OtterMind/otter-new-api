@@ -232,6 +232,27 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 			trustedOrigin = channelURL
 		}
 	}
+	var poolAllowedOrigins []string
+	if carriesCredentials := !descriptor.Credentialless || descriptorCarriesCredentials(descriptor, parsedURL); carriesCredentials {
+		origins, poolEnforced, originErr := service.ResolvePoolAllowedOriginsForTask(channel, task)
+		if poolEnforced {
+			if originErr != nil {
+				return &taskMediaProxyError{
+					status: http.StatusServiceUnavailable, code: "artifact_plugin_unavailable",
+					message: "Credential pool allowed origins are unavailable",
+					err:     originErr,
+				}
+			}
+			if _, allowed := service.OriginMatchesAllowed(rawURL, origins); !allowed {
+				return &taskMediaProxyError{
+					status: http.StatusBadGateway, code: "artifact_request_rejected",
+					message: "Credentialed artifact request outside pool allowed origins was rejected",
+					err:     errTaskMediaRequestRejected,
+				}
+			}
+			poolAllowedOrigins = origins
+		}
+	}
 	if trustedOrigin == nil {
 		if err := validateTaskMediaURL(rawURL, proxy); err != nil {
 			return &taskMediaProxyError{
@@ -255,7 +276,11 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		client = http.DefaultClient
 	}
 
-	req, err := http.NewRequestWithContext(c.Request.Context(), method, parsedURL.String(), bytes.NewReader(descriptor.Body))
+	reqCtx := c.Request.Context()
+	if len(poolAllowedOrigins) > 0 {
+		reqCtx = service.WithPooledAllowedOrigins(reqCtx, poolAllowedOrigins)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, parsedURL.String(), bytes.NewReader(descriptor.Body))
 	if err != nil {
 		return &taskMediaProxyError{
 			status: http.StatusInternalServerError, code: "artifact_internal_error",
@@ -268,6 +293,15 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 			message: "Artifact request headers were rejected", err: err,
 		}
 	}
+	if len(poolAllowedOrigins) > 0 {
+		if err := service.ValidateFinalPooledRequestURL(req, poolAllowedOrigins); err != nil {
+			return &taskMediaProxyError{
+				status: http.StatusBadGateway, code: "artifact_request_rejected",
+				message: "Credentialed artifact destination outside pool allowed origins was rejected",
+				err:     errTaskMediaRequestRejected,
+			}
+		}
+	}
 	// Range and validators address the media, not a JSON reply carrying it.
 	clientHeaders := map[string]string{}
 	if len(descriptor.ContentPath) == 0 {
@@ -277,7 +311,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		req.Header.Set(name, value)
 	}
 
-	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless, trustedOrigin)
+	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless, trustedOrigin, poolAllowedOrigins)
 	clientWithoutBodyTimeout := *client
 	clientWithoutBodyTimeout.Timeout = 0
 	resp, err := doTaskMediaRequest(&clientWithoutBodyTimeout, req, taskMediaResponseHeaderTimeout)
@@ -506,7 +540,21 @@ func applyTaskMediaRequestHeaders(destination http.Header, headers map[string]st
 	return nil
 }
 
-func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, clientHeaders map[string]string, credentialless bool, trustedOrigin *url.URL) *http.Client {
+func descriptorCarriesCredentials(descriptor *relaychannel.TaskContentRequest, parsedURL *url.URL) bool {
+	if service.URLCarriesCredentialQuery(parsedURL) {
+		return true
+	}
+	if descriptor == nil || len(descriptor.Headers) == 0 {
+		return false
+	}
+	h := make(http.Header, len(descriptor.Headers))
+	for k, v := range descriptor.Headers {
+		h.Set(strings.TrimSpace(k), v)
+	}
+	return service.RequestCarriesAuthHeaders(h)
+}
+
+func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, clientHeaders map[string]string, credentialless bool, trustedOrigin *url.URL, poolAllowedOrigins []string) *http.Client {
 	cloned := *base
 	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
@@ -515,6 +563,11 @@ func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, cl
 		if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") ||
 			req.URL.Host == "" || req.URL.User != nil || req.URL.Fragment != "" {
 			return fmt.Errorf("%w: invalid redirect URL", errTaskMediaRequestRejected)
+		}
+		if len(poolAllowedOrigins) > 0 {
+			if err := service.ValidateFinalPooledRequestURL(req, poolAllowedOrigins); err != nil {
+				return fmt.Errorf("%w: redirect outside pool allowed origins", errTaskMediaRequestRejected)
+			}
 		}
 		if trustedOrigin != nil {
 			if !sameTaskMediaOrigin(trustedOrigin, req.URL) {
@@ -527,7 +580,11 @@ func taskMediaRedirectClient(base *http.Client, proxy string, c *gin.Context, cl
 			return fmt.Errorf("%w: proxy loop", errTaskMediaRequestRejected)
 		}
 		if len(via) > 0 && !sameTaskMediaOrigin(via[len(via)-1].URL, req.URL) {
-			if !credentialless {
+			if !credentialless ||
+				service.RequestCarriesAuthHeaders(via[len(via)-1].Header) ||
+				service.RequestCarriesAuthHeaders(req.Header) ||
+				service.URLCarriesCredentialQuery(via[len(via)-1].URL) ||
+				service.URLCarriesCredentialQuery(req.URL) {
 				return fmt.Errorf("%w: credentialed cross-origin redirect", errTaskMediaRequestRejected)
 			}
 			for name := range req.Header {

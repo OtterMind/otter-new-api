@@ -41,6 +41,82 @@ type proxyURLConfig struct {
 	cacheKey  string
 }
 
+type pooledAllowedOriginsCtxKey struct{}
+
+// WithPooledAllowedOrigins attaches the canonical pool origin allowlist onto
+// ctx so every outbound relay hop (initial send and redirects) fails closed if
+// the final destination origin is outside the pool's allowlist.
+func WithPooledAllowedOrigins(ctx context.Context, origins []string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	copied := make([]string, 0, len(origins))
+	for _, raw := range origins {
+		if canonical, err := CanonicalOrigin(raw); err == nil {
+			copied = append(copied, canonical)
+		}
+	}
+	return context.WithValue(ctx, pooledAllowedOriginsCtxKey{}, copied)
+}
+
+// PooledAllowedOriginsFromContext returns the pool allowed origins attached to
+// ctx and whether final-destination origin enforcement is active.
+func PooledAllowedOriginsFromContext(ctx context.Context) ([]string, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	origins, ok := ctx.Value(pooledAllowedOriginsCtxKey{}).([]string)
+	if !ok {
+		return nil, false
+	}
+	return origins, true
+}
+
+// ValidateFinalPooledRequestURL validates both URL origin and any explicit Host
+// header override against allowedOrigins, failing closed on empty/invalid input.
+func ValidateFinalPooledRequestURL(req *http.Request, allowedOrigins []string) error {
+	if req == nil || req.URL == nil {
+		return fmt.Errorf("%w: missing request URL", ErrCredentialPoolOriginDenied)
+	}
+	origin, ok := OriginMatchesAllowed(req.URL.String(), allowedOrigins)
+	if !ok {
+		return fmt.Errorf("%w: destination origin is not allowed by pool", ErrCredentialPoolOriginDenied)
+	}
+	if host := strings.TrimSpace(req.Host); host != "" {
+		scheme := strings.ToLower(strings.TrimSpace(req.URL.Scheme))
+		canonicalHost := canonicalOriginHost(scheme, host)
+		if canonicalHost == "" || scheme+"://"+canonicalHost != origin {
+			return fmt.Errorf("%w: request Host header mismatches authorized origin", ErrCredentialPoolOriginDenied)
+		}
+	}
+	return nil
+}
+
+type originGuardRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (rt *originGuardRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil {
+		if allowedOrigins, enforced := PooledAllowedOriginsFromContext(req.Context()); enforced {
+			if err := ValidateFinalPooledRequestURL(req, allowedOrigins); err != nil {
+				return nil, err
+			}
+		}
+	}
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
+
+func (rt *originGuardRoundTripper) CloseIdleConnections() {
+	if closer, ok := rt.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	urlStr := req.URL.String()
 	if err := validateURLWithCurrentFetchSetting(urlStr, true); err != nil {
@@ -49,7 +125,96 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("stopped after 10 redirects")
 	}
+	if allowedOrigins, enforced := PooledAllowedOriginsFromContext(req.Context()); enforced {
+		if err := ValidateFinalPooledRequestURL(req, allowedOrigins); err != nil {
+			stripSensitiveRedirectHeaders(req.Header)
+			return fmt.Errorf("pooled redirect blocked: %w", err)
+		}
+	}
+	if len(via) > 0 && via[len(via)-1] != nil && via[len(via)-1].URL != nil && req.URL != nil {
+		prevOrigin, prevErr := CanonicalOrigin(via[len(via)-1].URL.String())
+		nextOrigin, nextErr := CanonicalOrigin(req.URL.String())
+		if prevErr != nil || nextErr != nil || prevOrigin != nextOrigin {
+			// Never carry upstream credentials (headers or query params) across origins on redirect.
+			if RequestCarriesAuthHeaders(via[len(via)-1].Header) ||
+				RequestCarriesAuthHeaders(req.Header) ||
+				URLCarriesCredentialQuery(via[len(via)-1].URL) ||
+				URLCarriesCredentialQuery(req.URL) {
+				stripSensitiveRedirectHeaders(req.Header)
+				return fmt.Errorf("credentialed cross-origin redirect blocked")
+			}
+			stripSensitiveRedirectHeaders(req.Header)
+		}
+	}
 	return nil
+}
+
+// RequestCarriesAuthHeaders reports whether h carries any credential or session header.
+func RequestCarriesAuthHeaders(h http.Header) bool {
+	if h == nil {
+		return false
+	}
+	for _, name := range []string{
+		"Authorization",
+		"X-Api-Key",
+		"X-Goog-Api-Key",
+		"Api-Key",
+		"X-Auth-Token",
+		"X-Api-Token",
+		"X-Access-Token",
+		"Proxy-Authorization",
+		"Cookie",
+		"Cookie2",
+		"Mj-Api-Secret",
+	} {
+		if strings.TrimSpace(h.Get(name)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// URLCarriesCredentialQuery reports whether u contains credential-bearing query
+// parameters (such as Gemini ?key=...) that must never leak cross-origin.
+func URLCarriesCredentialQuery(u *url.URL) bool {
+	if u == nil || u.RawQuery == "" {
+		return false
+	}
+	q := u.Query()
+	for name, vals := range q {
+		lower := strings.ToLower(strings.TrimSpace(name))
+		switch lower {
+		case "key", "api_key", "apikey", "x-api-key", "x-goog-api-key", "access_token", "api_secret":
+			for _, v := range vals {
+				if strings.TrimSpace(v) != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func stripSensitiveRedirectHeaders(h http.Header) {
+	if h == nil {
+		return
+	}
+	for _, name := range []string{
+		"Authorization",
+		"X-Api-Key",
+		"X-Goog-Api-Key",
+		"Api-Key",
+		"X-Auth-Token",
+		"X-Api-Token",
+		"X-Access-Token",
+		"Proxy-Authorization",
+		"Proxy-Authenticate",
+		"Cookie",
+		"Cookie2",
+		"Mj-Api-Secret",
+	} {
+		h.Del(name)
+	}
 }
 
 func checkProtectedFetchRedirect(req *http.Request, via []*http.Request) error {
@@ -130,6 +295,9 @@ func newRelayHTTPTransport() *http.Transport {
 }
 
 func newRelayHTTPClient(transport http.RoundTripper) *http.Client {
+	if _, alreadyGuarded := transport.(*originGuardRoundTripper); !alreadyGuarded {
+		transport = &originGuardRoundTripper{base: transport}
+	}
 	client := &http.Client{
 		Transport:     transport,
 		CheckRedirect: checkRedirect,

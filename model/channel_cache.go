@@ -59,8 +59,8 @@ func InitChannelCache() {
 		newGroup2model2channels[group] = make(map[string][]int)
 	}
 	for _, channel := range channels {
-		if channel.Status != common.ChannelStatusEnabled {
-			continue // skip disabled channels
+		if !channel.IsEligibleForNewRequests() {
+			continue // skip disabled, legacy read-only, and draining channels
 		}
 		groups := strings.SplitSeq(channel.Group, ",")
 		for group := range groups {

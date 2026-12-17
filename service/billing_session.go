@@ -128,6 +128,15 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	})
 }
 
+// MarkRefundedExternally marks this session's reservation as already refunded
+// or handed off to transactional journal reconciliation so a deferred Refund
+// call cannot issue a duplicate async refund.
+func (s *BillingSession) MarkRefundedExternally() {
+	s.mu.Lock()
+	s.refunded = true
+	s.mu.Unlock()
+}
+
 // NeedsRefund 返回是否存在需要退还的预扣状态。
 func (s *BillingSession) NeedsRefund() bool {
 	s.mu.Lock()

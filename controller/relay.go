@@ -228,6 +228,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
+		// For pooled credentials, enforce final-destination origin allowlist at
+		// the HTTP transport layer for both initial send and redirects.
+		var restorePooledReq *http.Request
+		if poolID := common.GetContextKeyInt64(c, constant.ContextKeyCredentialPoolID); poolID > 0 {
+			allowedOrigins, originErr := service.ResolvePoolAllowedOrigins(poolID)
+			if originErr != nil {
+				newAPIError = types.NewErrorWithStatusCode(originErr, types.ErrorCodeChannelNoAvailableKey, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+				break
+			}
+			restorePooledReq = c.Request
+			c.Request = restorePooledReq.WithContext(service.WithPooledAllowedOrigins(restorePooledReq.Context(), allowedOrigins))
+		}
+
 		// The request plugins' reply checks read the answer this attempt
 		// writes; without a reply instance nothing changes.
 		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
@@ -242,8 +255,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayHandler(c, relayInfo)
 		}
 		finishReply()
+		if restorePooledReq != nil {
+			c.Request = restorePooledReq
+		}
 
 		if newAPIError == nil {
+			if relayInfo != nil && relayInfo.ChannelMeta != nil && relayInfo.CredentialVersionID > 0 {
+				service.RecordPooledChannelSuccess(relayInfo.CredentialVersionID, relayInfo.OriginModelName)
+			}
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
@@ -594,11 +613,14 @@ func executeTaskSubmissionWith(
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
 	durable := false
+	keepReservationForReconcile := false
 	stage := "start"
 	defer func() {
 		// The client of a relayed event stream already holds the vendor's
-		// work, so the submission is billed instead of refunded.
-		if !durable && relayInfo.Billing != nil && !c.Writer.Written() {
+		// work, so the submission is billed instead of refunded. Unknown-outcome
+		// submissions keep their reservation until reconciliation finishes or
+		// hits the bounded freeze deadline.
+		if !durable && !keepReservationForReconcile && relayInfo.Billing != nil && !c.Writer.Written() {
 			diagnostics.refund(stage)
 			relayInfo.Billing.Refund(c)
 		}
@@ -696,13 +718,24 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
-		if requestErr := c.Request.Context().Err(); requestErr != nil {
-			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
-			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		if taskErr != nil && taskErr.UnknownOutcome {
+			keepReservationForReconcile = true
+			diagnostics.attemptFailed(retryParam.GetRetry()+1, channel, taskErr, false)
 			break
 		}
 		if taskErr == nil {
+			if result != nil && result.ReusedExisting != nil {
+				// Idempotent replay of an already persisted task: ClaimTaskSubmissionIdempotency
+				// ran before PreConsumeBilling, so no billing session was created.
+				durable = true
+				return &taskSubmissionOutcome{Result: result, Task: result.ReusedExisting, RelayInfo: relayInfo}, nil
+			}
 			diagnostics.attemptSucceeded(retryParam.GetRetry()+1, result)
+			break
+		}
+		if requestErr := c.Request.Context().Err(); requestErr != nil {
+			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
+			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
 		}
 
@@ -744,9 +777,11 @@ func executeTaskSubmissionWith(
 		diagnostics.failed("submit", "missing_result", taskErr, false)
 		return nil, taskErr
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
-		diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
-		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+	if !service.TaskReliabilityActive(relayInfo) {
+		if requestErr := c.Request.Context().Err(); requestErr != nil {
+			diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
+			return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		}
 	}
 
 	// Reserve any submit-time upward billing adjustment before persistence.
@@ -759,18 +794,26 @@ func executeTaskSubmissionWith(
 		diagnostics.reserve("reserve_start", result.Quota)
 		if reserveErr := relayInfo.Billing.Reserve(result.Quota); reserveErr != nil {
 			common.SysError(common.LogText("reserve adjusted task billing error: %s", reserveErr.Error()))
-			if !c.Writer.Written() {
+			if !c.Writer.Written() && !service.TaskReliabilityActive(relayInfo) {
 				taskErr = service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(types.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
 				diagnostics.failed("reserve", "insufficient_quota", taskErr, false)
 				return nil, taskErr
 			}
 		} else {
 			diagnostics.reserve("reserve_complete", result.Quota)
+			if service.TaskReliabilityActive(relayInfo) && relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.OperationID != "" {
+				if updErr := service.UpdateTaskSubmissionQuota(relayInfo.TaskRelayInfo.OperationID, relayInfo.Billing.GetPreConsumedQuota()); updErr != nil {
+					logger.LogError(c, common.LogText("failed to sync reserved quota onto task submission %s: %v", relayInfo.TaskRelayInfo.OperationID, updErr))
+					keepReservationForReconcile = true
+				}
+			}
 		}
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
-		diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
-		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+	if !service.TaskReliabilityActive(relayInfo) {
+		if requestErr := c.Request.Context().Err(); requestErr != nil {
+			diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
+			return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
+		}
 	}
 
 	stage = "insert"
@@ -835,10 +878,34 @@ func executeTaskSubmissionWith(
 		}
 	}
 	diagnostics.insertStart(task)
-	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
+	insertCtx := c.Request.Context()
+	if service.TaskReliabilityActive(relayInfo) {
+		// Once upstream accepted the task, persist with a detached bounded context
+		// so a client disconnect cannot orphan upstream work.
+		detachedCtx, cancel := service.DetachedPersistenceContext()
+		defer cancel()
+		insertCtx = detachedCtx
+	}
+	if insertErr := task.InsertWithContext(insertCtx, insertOmits...); insertErr != nil {
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
+		if service.TaskReliabilityActive(relayInfo) {
+			// Upstream already accepted the task; never auto-refund on DB failure.
+			keepReservationForReconcile = true
+			if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.OperationID != "" {
+				if markErr := service.MarkTaskSubmissionUnknown(
+					relayInfo.TaskRelayInfo.OperationID,
+					task.TaskID,
+					string(result.Platform),
+					relayInfo.CredentialAccountRef,
+					result.UpstreamTaskID,
+					"task_persist_failed",
+				); markErr != nil {
+					logger.LogError(c, common.LogText("failed to mark task submission %s unknown after insert failure: %v", relayInfo.TaskRelayInfo.OperationID, markErr))
+				}
+			}
+		}
 		// The client of a relayed event stream already holds the vendor's
 		// work, so it is settled and logged without a task row.
 		if c.Writer.Written() {
@@ -865,6 +932,11 @@ func executeTaskSubmissionWith(
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to settle task billing"), "task_billing_settlement_failed", http.StatusInternalServerError)
 		diagnostics.failed("settle", "billing_error", taskErr, true)
 		return nil, taskErr
+	}
+	if service.TaskReliabilityActive(relayInfo) && relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.OperationID != "" {
+		if updErr := service.UpdateTaskSubmissionQuota(relayInfo.TaskRelayInfo.OperationID, result.Quota); updErr != nil {
+			logger.LogError(c, common.LogText("failed to sync settled quota onto task submission %s: %v", relayInfo.TaskRelayInfo.OperationID, updErr))
+		}
 	}
 	perfmetrics.RecordImmediateTaskResult(relayInfo, result.Immediate)
 	if task.Status != model.TaskStatusFailure {
@@ -985,6 +1057,8 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 		stop.Reason = "local_rejection"
 	case taskErr.NoRetry:
 		stop.Reason = "task_accepted"
+	case common.CredentialPoolEnabled && common.GetContextKeyInt64(c, constant.ContextKeyCredentialPoolID) > 0:
+		stop.Reason, stop.Source = "credential_pool_paid_generation_no_retry", "credential_pool"
 	case requestplugin.Stopped(taskErr):
 		stop.Reason, stop.Source = "local_rejection", "plugin"
 	case service.ShouldSkipRetryAfterChannelAffinityFailure(c):

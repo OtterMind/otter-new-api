@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -434,9 +435,15 @@ type RecordTaskBillingLogParams struct {
 	NodeName  string // 任务发起节点；为空时回退当前节点
 }
 
-func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
+// RecordTaskBillingLogWithError writes a task billing log entry and returns any
+// database insert error so transactional billing callers can schedule retries
+// without falsely marking the log as recorded.
+func RecordTaskBillingLogWithError(params RecordTaskBillingLogParams) error {
 	if params.LogType == LogTypeConsume && !common.LogConsumeEnabled {
-		return
+		return nil
+	}
+	if LOG_DB == nil {
+		return errors.New("log database unavailable")
 	}
 	username, _ := GetUsernameById(params.UserId, false)
 	tokenName := ""
@@ -461,9 +468,9 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		Group:     params.Group,
 		Other:     other.JSONString(),
 	}
-	err := createLog(log)
-	if err != nil {
+	if err := createLog(log); err != nil {
 		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))
+		return err
 	}
 	if params.LogType == LogTypeConsume && common.DataExportEnabled {
 		nodeName := params.NodeName
@@ -482,6 +489,11 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			NodeName:  nodeName,
 		})
 	}
+	return nil
+}
+
+func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
+	_ = RecordTaskBillingLogWithError(params)
 }
 
 // LogFilter holds usage-log search criteria. Personal queries scope the logs

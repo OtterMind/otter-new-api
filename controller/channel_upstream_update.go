@@ -60,6 +60,9 @@ var channelUpstreamModelUpdateSelectFields = []string{
 	"tag",
 	"channel_info",
 	"header_override",
+	"pool_id",
+	"fixed_slot_id",
+	"routing_state",
 }
 
 var channelUpstreamModelUpdateNotifyState = struct {
@@ -354,6 +357,11 @@ func readFetchModelsResponse(response *http.Response) ([]byte, error) {
 // sendFetchModelsRequest sends a model list request through the channel's
 // proxy and TLS setting. The caller closes the response body.
 func sendFetchModelsRequest(method string, requestURL string, channel *model.Channel, headers http.Header) (*http.Response, error) {
+	if isPooledChannel(channel) {
+		if err := validatePooledChannelTargetRequest(channel, nil, requestURL, headers); err != nil {
+			return nil, err
+		}
+	}
 	request, err := http.NewRequest(method, requestURL, nil)
 	if err != nil {
 		return nil, err
@@ -371,10 +379,16 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 	if err != nil {
 		return nil, err
 	}
+	if isPooledChannel(channel) {
+		client = noRedirectHTTPClient(client)
+	}
 	return client.Do(request)
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		return nil, service.ErrCredentialPoolUnavailable
+	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
 		if !ok {
@@ -391,10 +405,17 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	}
 
 	if channel.Type == constant.ChannelTypeOllama {
-		key := strings.TrimSpace(strings.Split(channel.Key, "\n")[0])
-		models, err := ollama.FetchOllamaModels(baseURL, key)
+		key, selected, err := service.ResolveChannelManagementCredential(channel, "")
 		if err != nil {
 			return nil, err
+		}
+		if err := validatePooledChannelTargetRequest(channel, selected, baseURL, nil); err != nil {
+			return nil, err
+		}
+		key = strings.TrimSpace(strings.Split(key, "\n")[0])
+		models, err := ollama.FetchOllamaModels(baseURL, key)
+		if err != nil {
+			return nil, fmt.Errorf("%s", service.ScrubSecretFromText(err.Error(), key))
 		}
 		return normalizeModelNames(lo.Map(models, func(item ollama.OllamaModel, _ int) string {
 			return item.Name
@@ -402,14 +423,17 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	}
 
 	if channel.Type == constant.ChannelTypeGemini {
-		key, _, apiErr := channel.GetNextEnabledKey()
-		if apiErr != nil {
-			return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
+		key, selected, err := service.ResolveChannelManagementCredential(channel, "")
+		if err != nil {
+			return nil, fmt.Errorf("failed to get channel key: %w", err)
+		}
+		if err := validatePooledChannelTargetRequest(channel, selected, baseURL, nil); err != nil {
+			return nil, err
 		}
 		key = strings.TrimSpace(key)
 		models, err := gemini.FetchGeminiModels(baseURL, key, channel.GetSetting())
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s", service.ScrubSecretFromText(err.Error(), key))
 		}
 		return normalizeModelNames(models), nil
 	}
@@ -419,6 +443,9 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	}
 
 	if channel.Type == constant.ChannelTypeCodex {
+		if isPooledChannel(channel) {
+			return nil, service.ErrCredentialPoolUnavailable
+		}
 		return service.FetchCodexChannelModels(channel)
 	}
 
@@ -451,14 +478,17 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 		url = fmt.Sprintf("%s/v1/models", baseURL)
 	}
 
-	key, _, apiErr := channel.GetNextEnabledKey()
-	if apiErr != nil {
-		return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
+	key, selected, err := service.ResolveChannelManagementCredential(channel, "")
+	if err != nil {
+		return nil, fmt.Errorf("failed to get channel key: %w", err)
 	}
 	key = strings.TrimSpace(key)
 
 	headers, err := buildFetchModelsHeaders(channel, key)
 	if err != nil {
+		return nil, sanitizeFetchModelsError(err, key)
+	}
+	if err := validatePooledChannelTargetRequest(channel, selected, url, headers); err != nil {
 		return nil, sanitizeFetchModelsError(err, key)
 	}
 
@@ -481,9 +511,9 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 }
 
 func fetchAdvancedCustomUpstreamModelIDs(channel *model.Channel, baseURL string) ([]string, error) {
-	key, _, apiErr := channel.GetNextEnabledKey()
-	if apiErr != nil {
-		return nil, fmt.Errorf("failed to get channel key: %w", apiErr)
+	key, selected, err := service.ResolveChannelManagementCredential(channel, "")
+	if err != nil {
+		return nil, fmt.Errorf("failed to get channel key: %w", err)
 	}
 	key = strings.TrimSpace(key)
 
@@ -507,6 +537,9 @@ func fetchAdvancedCustomUpstreamModelIDs(channel *model.Channel, baseURL string)
 	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
 		return nil, sanitizeFetchModelsError(err, key)
 	}
+	if err := validatePooledChannelTargetRequest(channel, selected, url, headers); err != nil {
+		return nil, sanitizeFetchModelsError(err, key)
+	}
 
 	body, err := getFetchModelsResponseBody(http.MethodGet, url, channel, headers)
 	if err != nil {
@@ -523,9 +556,24 @@ func fetchAdvancedCustomUpstreamModelIDs(channel *model.Channel, baseURL string)
 func fetchProviderPluginUpstreamModelIDs(channel *model.Channel, plugin *jsplugin.LoadedPlugin) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	key, err := service.PluginModelListKey(ctx, channel, plugin)
-	if err != nil {
-		return nil, err
+	var key string
+	var selected *service.SelectedCredential
+	var err error
+	isMultiKey := channel.ChannelInfo.IsMultiKey
+	multiKeyIndex := 0
+	if isPooledChannel(channel) {
+		key, selected, err = service.ResolveChannelManagementCredential(channel, "")
+		if err != nil {
+			return nil, err
+		}
+		key = strings.TrimSpace(key)
+		isMultiKey = false
+	} else {
+		key, err = service.PluginModelListKey(ctx, channel, plugin)
+		if err != nil {
+			return nil, err
+		}
+		multiKeyIndex = pluginKeyIndex(channel, key)
 	}
 	settings := channel.GetOtherSettings()
 	settings.AdvancedCustom = plugin.Meta.ChannelRelayConfig(plugin.ChannelConfigFor(settings.PluginConfig), settings.PluginRoutes)
@@ -536,8 +584,8 @@ func fetchProviderPluginUpstreamModelIDs(channel *model.Channel, plugin *jsplugi
 		ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelType:          channel.Type,
 			ChannelId:            channel.Id,
-			ChannelIsMultiKey:    channel.ChannelInfo.IsMultiKey,
-			ChannelMultiKeyIndex: pluginKeyIndex(channel, key),
+			ChannelIsMultiKey:    isMultiKey,
+			ChannelMultiKeyIndex: multiKeyIndex,
 			ChannelBaseUrl:       channel.GetBaseURL(),
 			ApiKey:               key,
 			ChannelSetting:       channel.GetSetting(),
@@ -549,7 +597,7 @@ func fetchProviderPluginUpstreamModelIDs(channel *model.Channel, plugin *jsplugi
 			return applyFetchModelsHeaderOverrides(channel, apiKey, headers)
 		},
 		Send: func(request *http.Request) (*http.Response, error) {
-			return sendChannelRequest(channel, request)
+			return sendChannelRequestWithPolicy(channel, request, selected)
 		},
 	})
 	if err != nil {
@@ -572,10 +620,28 @@ func pluginKeyIndex(channel *model.Channel, key string) int {
 // sendChannelRequest sends a channel management request through the
 // channel's proxy and TLS setting. The caller closes the response body.
 func sendChannelRequest(channel *model.Channel, request *http.Request) (*http.Response, error) {
+	return sendChannelRequestWithPolicy(channel, request, nil)
+}
+
+func sendChannelRequestWithPolicy(channel *model.Channel, request *http.Request, selected *service.SelectedCredential) (*http.Response, error) {
+	if isPooledChannel(channel) {
+		if request == nil || request.URL == nil {
+			return nil, service.ErrCredentialPoolOriginDenied
+		}
+		if request.Host != "" && !strings.EqualFold(strings.TrimSpace(request.Host), strings.TrimSpace(request.URL.Host)) {
+			return nil, service.ErrCredentialPoolOriginDenied
+		}
+		if err := validatePooledChannelTargetRequest(channel, selected, request.URL.String(), request.Header); err != nil {
+			return nil, err
+		}
+	}
 	setting := channel.GetSetting()
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return nil, err
+	}
+	if isPooledChannel(channel) {
+		client = noRedirectHTTPClient(client)
 	}
 	return client.Do(request)
 }
@@ -597,6 +663,9 @@ func checkAndPersistChannelUpstreamModelUpdates(
 	force bool,
 	allowAutoApply bool,
 ) (modelsChanged bool, autoAdded int, err error) {
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		return false, 0, service.ErrCredentialPoolUnavailable
+	}
 	now := common.GetTimestamp()
 	if !force {
 		minInterval := getUpstreamModelUpdateMinCheckIntervalSeconds()
@@ -1027,6 +1096,10 @@ func DetectChannelUpstreamModelUpdates(c *gin.Context) {
 	channel, err := model.GetChannelById(req.ID, true)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
 		return
 	}
 

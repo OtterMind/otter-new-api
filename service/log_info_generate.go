@@ -90,6 +90,18 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		other.SetAdmin("is_multi_key", true)
 		other.SetAdmin("multi_key_index", common.GetContextKeyInt(ctx, constant.ContextKeyChannelMultiKeyIndex))
 	}
+	if poolID := common.GetContextKeyInt64(ctx, constant.ContextKeyCredentialPoolID); poolID > 0 {
+		other.SetAdmin("credential_pool_id", poolID)
+		if slotID := common.GetContextKeyInt64(ctx, constant.ContextKeyCredentialSlotID); slotID > 0 {
+			other.SetAdmin("credential_slot_id", slotID)
+		}
+		if versionID := common.GetContextKeyInt64(ctx, constant.ContextKeyCredentialVersionID); versionID > 0 {
+			other.SetAdmin("credential_version_id", versionID)
+		}
+		if accountRef := common.GetContextKeyString(ctx, constant.ContextKeyCredentialAccountRef); accountRef != "" {
+			other.SetAdmin("credential_account_ref", accountRef)
+		}
+	}
 	if common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) {
 		other.SetAdmin("local_count_tokens", true)
 	}

@@ -40,6 +40,7 @@ type TaskSubmitResult struct {
 	Quota          int
 	Immediate      *relaycommon.TaskInfo
 	PluginState    []byte
+	ReusedExisting *model.Task
 	//PerCallPrice   types.PriceData
 }
 
@@ -92,17 +93,46 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 		}
 	}
 
-	// 锁定到原始任务的渠道（重试时复用同一渠道，轮换 key）
+	// Keep continuations on the original channel even while it drains.
 	ch, err := model.GetChannelById(originTask.ChannelId, true)
 	if err != nil {
 		return service.TaskErrorWrapperLocal(err, "channel_not_found", http.StatusBadRequest)
 	}
-	if ch.Status != common.ChannelStatusEnabled {
+	if !ch.AllowsOriginTaskContinuation() {
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
 	}
 	info.LockedChannel = ch
 
-	if originTask.ChannelId != info.ChannelId {
+	if originTask.CredentialVersionID > 0 {
+		selected, credErr := service.ResolveCredentialVersionByID(ch, originTask.CredentialVersionID)
+		if credErr != nil {
+			taskErr := service.TaskErrorWrapperLocal(credErr, "origin_task_credential_unavailable", http.StatusBadRequest)
+			taskErr.NoRetry = true
+			return taskErr
+		}
+		common.SetContextKey(c, constant.ContextKeyChannelKey, selected.Secret)
+		common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, ch.GetBaseURL())
+		common.SetContextKey(c, constant.ContextKeyChannelId, originTask.ChannelId)
+		common.SetContextKey(c, constant.ContextKeyCredentialPoolID, selected.PoolID)
+		common.SetContextKey(c, constant.ContextKeyCredentialSlotID, selected.SlotID)
+		common.SetContextKey(c, constant.ContextKeyCredentialVersionID, selected.VersionID)
+		common.SetContextKey(c, constant.ContextKeyCredentialAccountRef, selected.AccountRef)
+		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
+
+		info.ChannelBaseUrl = ch.GetBaseURL()
+		info.ChannelId = originTask.ChannelId
+		info.ChannelType = ch.Type
+		info.ApiKey = selected.Secret
+		info.CredentialPoolID = selected.PoolID
+		info.CredentialSlotID = selected.SlotID
+		info.CredentialVersionID = selected.VersionID
+		info.CredentialAccountRef = selected.AccountRef
+	} else if ch.IsPooled() && common.CredentialPoolEnabled {
+		taskErr := service.TaskErrorWrapperLocal(service.ErrPooledTaskMissingVersion, "origin_task_credential_unresolved", http.StatusConflict)
+		taskErr.NoRetry = true
+		return taskErr
+	} else if originTask.ChannelId != info.ChannelId {
 		key, _, newAPIError := ch.GetNextEnabledKey()
 		if newAPIError != nil {
 			return service.TaskErrorWrapper(newAPIError, "channel_no_available_key", newAPIError.StatusCode, common.UpstreamAddresses(c)...)
@@ -160,11 +190,29 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
+	var originVersionID int64
+	seenVersion := false
+	hasUnboundOrigin := false
 	if tasks, ok := common.GetContextKeyType[[]*model.Task](c, constant.ContextKeyOriginTasks); ok {
 		refs := make([]relaycommon.OriginTaskRef, 0, len(tasks))
 		for _, task := range tasks {
 			if task == nil {
 				continue
+			}
+			if task.CredentialVersionID > 0 {
+				if seenVersion && task.CredentialVersionID != originVersionID {
+					taskErr := service.TaskErrorWrapperLocal(
+						errors.New("origin tasks belong to different credential versions"),
+						"origin_task_credential_mismatch",
+						http.StatusBadRequest,
+					)
+					taskErr.NoRetry = true
+					return taskErr
+				}
+				originVersionID = task.CredentialVersionID
+				seenVersion = true
+			} else {
+				hasUnboundOrigin = true
 			}
 			refs = append(refs, relaycommon.OriginTaskRef{
 				TaskID:         task.TaskID,
@@ -173,6 +221,15 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 				Status:         string(task.Status),
 				Data:           append([]byte(nil), task.Data...),
 			})
+		}
+		if seenVersion && hasUnboundOrigin {
+			taskErr := service.TaskErrorWrapperLocal(
+				errors.New("origin tasks mix credential-bound and unbound tasks"),
+				"origin_task_credential_mismatch",
+				http.StatusBadRequest,
+			)
+			taskErr.NoRetry = true
+			return taskErr
 		}
 		info.OriginTasks = refs
 	}
@@ -184,8 +241,39 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 	if err != nil {
 		return service.TaskErrorWrapperLocal(err, "origin_task_channel_disabled", http.StatusBadRequest)
 	}
-	if ch.Status != common.ChannelStatusEnabled {
+	if !ch.AllowsOriginTaskContinuation() {
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "origin_task_channel_disabled", http.StatusBadRequest)
+	}
+	if originVersionID > 0 {
+		selected, credErr := service.ResolveCredentialVersionByID(ch, originVersionID)
+		if credErr != nil {
+			taskErr := service.TaskErrorWrapperLocal(credErr, "origin_task_credential_unavailable", http.StatusBadRequest)
+			taskErr.NoRetry = true
+			return taskErr
+		}
+		common.SetContextKey(c, constant.ContextKeyChannelKey, selected.Secret)
+		common.SetContextKey(c, constant.ContextKeyChannelType, ch.Type)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, ch.GetBaseURL())
+		common.SetContextKey(c, constant.ContextKeyChannelId, ch.Id)
+		common.SetContextKey(c, constant.ContextKeyCredentialPoolID, selected.PoolID)
+		common.SetContextKey(c, constant.ContextKeyCredentialSlotID, selected.SlotID)
+		common.SetContextKey(c, constant.ContextKeyCredentialVersionID, selected.VersionID)
+		common.SetContextKey(c, constant.ContextKeyCredentialAccountRef, selected.AccountRef)
+		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
+		if info.ChannelMeta != nil {
+			info.ChannelBaseUrl = ch.GetBaseURL()
+			info.ChannelId = ch.Id
+			info.ChannelType = ch.Type
+			info.ApiKey = selected.Secret
+			info.CredentialPoolID = selected.PoolID
+			info.CredentialSlotID = selected.SlotID
+			info.CredentialVersionID = selected.VersionID
+			info.CredentialAccountRef = selected.AccountRef
+		}
+	} else if hasUnboundOrigin && ch.IsPooled() && common.CredentialPoolEnabled {
+		taskErr := service.TaskErrorWrapperLocal(service.ErrPooledTaskMissingVersion, "origin_task_credential_unresolved", http.StatusConflict)
+		taskErr.NoRetry = true
+		return taskErr
 	}
 	info.LockedChannel = ch
 	return nil
@@ -398,33 +486,160 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		noteTaskQuotaClamp(info, clamp)
 	}
 
-	// 7. 预扣费：首次尝试创建计费会话；重试时会话已存在，换到更贵的渠道要在
-	//    发起上游请求前补足预扣，余额不足就不发请求。
-	if info.Billing != nil || !info.PriceData.FreeModel {
+	// 6.5. Claim optional client idempotency and create the pre-billing
+	// submission journal row BEFORE PreConsumeBilling so an idempotent replay
+	// returns the existing durable task without charging the user a second time.
+	reliabilityActive := service.TaskReliabilityActive(info)
+	var submission *model.TaskSubmission
+	if reliabilityActive {
+		var reusedTask *model.Task
+		var journalErr *dto.TaskError
+		submission, reusedTask, journalErr = service.ClaimTaskSubmissionIdempotency(c, info, platform)
+		if journalErr != nil {
+			return nil, journalErr
+		}
+		if reusedTask != nil {
+			return &TaskSubmitResult{
+				UpstreamTaskID: reusedTask.GetUpstreamTaskID(),
+				TaskData:       reusedTask.Data,
+				Platform:       reusedTask.Platform,
+				Quota:          reusedTask.Quota,
+				ReusedExisting: reusedTask,
+			}, nil
+		}
+	}
+
+	// Commit the initial reservation and the submission journal together.
+	if submission != nil && info.Billing == nil {
+		if !info.PriceData.FreeModel {
+			if apiErr := service.PreConsumeJournaledTaskBilling(c, submission.OperationID, info.PriceData.Quota, info); apiErr != nil {
+				if rejErr := service.RejectJournaledTaskSubmission(info, submission.OperationID, "pre_consume_failed"); rejErr != nil {
+					logger.LogError(c, common.LogText("failed to reject task submission %s after pre-consume failure: %v", submission.OperationID, rejErr))
+				}
+				return nil, service.TaskErrorFromAPIError(apiErr)
+			}
+		}
+	} else if info.Billing != nil || !info.PriceData.FreeModel {
 		info.ForcePreConsume = true
 		if apiErr := service.PreConsumeBilling(c, info.PriceData.Quota, info); apiErr != nil {
+			if submission != nil {
+				if rejErr := service.RejectJournaledTaskSubmission(info, submission.OperationID, "pre_consume_failed"); rejErr != nil {
+					logger.LogError(c, common.LogText("failed to reject task submission %s after pre-consume failure: %v", submission.OperationID, rejErr))
+				}
+			}
 			return nil, service.TaskErrorFromAPIError(apiErr)
 		}
+		if submission != nil {
+			if recErr := service.RecordTaskSubmissionPreConsumed(submission.OperationID, info, info.Billing.GetPreConsumedQuota()); recErr != nil {
+				logger.LogError(c, common.LogText("failed to record pre-consumed journal for submission %s: %v", submission.OperationID, recErr))
+				taskErr := service.TaskErrorWrapperLocal(fmt.Errorf("failed to persist task submission billing state: %w", recErr), "task_journal_failed", http.StatusInternalServerError)
+				taskErr.NoRetry = true
+				taskErr.UnknownOutcome = true
+				return nil, taskErr
+			}
+		}
+	}
+
+	actualPreConsumed := 0
+	if info.Billing != nil {
+		actualPreConsumed = info.Billing.GetPreConsumedQuota()
+	}
+
+	rejectPreDispatch := func(safeCode string, taskErr *dto.TaskError) *dto.TaskError {
+		if submission == nil {
+			return taskErr
+		}
+		if rejErr := service.RejectJournaledTaskSubmission(info, submission.OperationID, safeCode); rejErr != nil {
+			logger.LogError(c, common.LogText("failed to reject/refund task submission %s (%s): %v", submission.OperationID, safeCode, rejErr))
+			taskErr.NoRetry = true
+			taskErr.UnknownOutcome = true
+			return taskErr
+		}
+		info.Billing = nil
+		return taskErr
 	}
 
 	// 8. 构建请求体
 	requestBody, err := adaptor.BuildRequestBody(c, info)
 	if err != nil {
-		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
+		return nil, rejectPreDispatch("build_request_failed",
+			service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...))
 	}
 	// The egress request plugins check the body the attempt sends; the
 	// reservation of a stopped attempt is refunded.
 	requestBody, apiErr := requestplugin.TaskEgress(c, info, requestBody)
 	if apiErr != nil {
-		return nil, requestplugin.TaskError(apiErr)
+		return nil, rejectPreDispatch("egress_blocked", requestplugin.TaskError(apiErr))
+	}
+
+	// 8.5. Validate final destination origin for pooled credentials and attach
+	// transport-level origin guard before marking dispatched and calling upstream.
+	if info.ChannelMeta != nil && info.CredentialPoolID > 0 {
+		allowedOrigins, originErr := service.ResolvePoolAllowedOrigins(info.CredentialPoolID)
+		if originErr != nil {
+			taskErr := service.TaskErrorWrapperLocal(originErr, "credential_pool_origin_denied", http.StatusForbidden)
+			taskErr.NoRetry = true
+			return nil, rejectPreDispatch("origin_denied", taskErr)
+		}
+		if finalURL, urlErr := adaptor.BuildRequestURL(info); urlErr == nil && strings.TrimSpace(finalURL) != "" {
+			if _, ok := service.OriginMatchesAllowed(finalURL, allowedOrigins); !ok {
+				taskErr := service.TaskErrorWrapperLocal(service.ErrCredentialPoolOriginDenied, "credential_pool_origin_denied", http.StatusForbidden)
+				taskErr.NoRetry = true
+				return nil, rejectPreDispatch("origin_denied", taskErr)
+			}
+		}
+		if c != nil && c.Request != nil {
+			origReq := c.Request
+			c.Request = origReq.WithContext(service.WithPooledAllowedOrigins(origReq.Context(), allowedOrigins))
+			defer func() {
+				c.Request = origReq
+			}()
+		}
+	}
+
+	if submission != nil {
+		if dispErr := service.MarkTaskSubmissionDispatched(submission.OperationID, info.PublicTaskID, actualPreConsumed); dispErr != nil {
+			logger.LogError(c, common.LogText("failed to mark task submission %s dispatched: %v", submission.OperationID, dispErr))
+			if bs, ok := info.Billing.(*service.BillingSession); ok {
+				bs.MarkRefundedExternally()
+			}
+			taskErr := service.TaskErrorWrapperLocal(fmt.Errorf("failed to mark task submission dispatched: %w", dispErr), "task_journal_failed", http.StatusInternalServerError)
+			taskErr.NoRetry = true
+			// Do not auto-refund on DB failures or lost lease: stale prepared/dispatched
+			// orphan reclamation will release the reservation safely once.
+			taskErr.UnknownOutcome = true
+			return nil, taskErr
+		}
 	}
 
 	// 9. 发送请求
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
+		if submission != nil {
+			if service.IsSubmissionUnknownOutcomeError(err) {
+				if markErr := service.MarkTaskSubmissionUnknown(submission.OperationID, info.PublicTaskID, string(platform), info.CredentialAccountRef, "", "upstream_transport_error"); markErr != nil {
+					logger.LogError(c, common.LogText("failed to mark task submission %s unknown after transport error: %v", submission.OperationID, markErr))
+				}
+				taskErr := service.TaskErrorWrapper(err, "do_request_unknown_outcome", http.StatusGatewayTimeout, common.UpstreamAddresses(c)...)
+				taskErr.NoRetry = true
+				taskErr.UnknownOutcome = true
+				return nil, taskErr
+			}
+			return nil, rejectPreDispatch("pre_connect_error",
+				service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...))
+		}
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError, common.UpstreamAddresses(c)...)
 	}
 	if resp == nil {
+		if submission != nil {
+			if markErr := service.MarkTaskSubmissionUnknown(submission.OperationID, info.PublicTaskID, string(platform), info.CredentialAccountRef, "", "upstream_empty_response"); markErr != nil {
+				logger.LogError(c, common.LogText("failed to mark task submission %s unknown after nil response: %v", submission.OperationID, markErr))
+			}
+			taskErr := service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
+			taskErr.NoRetry = true
+			taskErr.UnknownOutcome = true
+			return nil, taskErr
+		}
 		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
 	}
 	defer resp.Body.Close()
@@ -432,16 +647,55 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// or 202 Accepted, and parseSubmitResponse receives the exact status code.
 	if resp.StatusCode/100 != 2 {
 		responseBody, _ := io.ReadAll(resp.Body)
-		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+		if submission != nil {
+			statusCodeTag := fmt.Sprintf("upstream_http_%d", resp.StatusCode)
+			if service.IsSubmissionUnknownHTTPStatus(resp.StatusCode) {
+				if markErr := service.MarkTaskSubmissionUnknown(submission.OperationID, info.PublicTaskID, string(platform), info.CredentialAccountRef, "", statusCodeTag); markErr != nil {
+					logger.LogError(c, common.LogText("failed to mark task submission %s unknown after http %d: %v", submission.OperationID, resp.StatusCode, markErr))
+				}
+				taskErr := service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "do_request_unknown_outcome", resp.StatusCode, common.UpstreamAddresses(c)...)
+				taskErr.NoRetry = true
+				taskErr.UnknownOutcome = true
+				return nil, taskErr
+			}
+			taskErr := service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+			if info.CredentialVersionID > 0 {
+				// Paid generation on pooled credentials never replays automatically across keys.
+				taskErr.NoRetry = true
+			}
+			return nil, rejectPreDispatch(statusCodeTag, taskErr)
+		}
+		taskErr := service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+		if info.CredentialVersionID > 0 {
+			// Paid generation on pooled credentials never replays automatically across keys.
+			taskErr.NoRetry = true
+		}
+		return nil, taskErr
 	}
 
 	// 10. Parse only. The controller presents the response after the durable
 	// task barrier and billing settlement.
 	parsed, taskErr := adaptor.ParseResponse(c, resp, info)
 	if taskErr != nil {
+		if submission != nil {
+			if markErr := service.MarkTaskSubmissionUnknown(submission.OperationID, info.PublicTaskID, string(platform), info.CredentialAccountRef, "", "response_parse_failed"); markErr != nil {
+				logger.LogError(c, common.LogText("failed to mark task submission %s unknown after parse error: %v", submission.OperationID, markErr))
+			}
+			taskErr.NoRetry = true
+			taskErr.UnknownOutcome = true
+		}
 		return nil, taskErr
 	}
 	if parsed == nil {
+		if submission != nil {
+			if markErr := service.MarkTaskSubmissionUnknown(submission.OperationID, info.PublicTaskID, string(platform), info.CredentialAccountRef, "", "empty_parsed_response"); markErr != nil {
+				logger.LogError(c, common.LogText("failed to mark task submission %s unknown after empty parsed response: %v", submission.OperationID, markErr))
+			}
+			taskErr := service.TaskErrorWrapperLocal(errors.New("task adaptor returned an empty response"), "plugin_submit_response_invalid", http.StatusBadGateway)
+			taskErr.NoRetry = true
+			taskErr.UnknownOutcome = true
+			return nil, taskErr
+		}
 		return nil, service.TaskErrorWrapperLocal(errors.New("task adaptor returned an empty response"), "plugin_submit_response_invalid", http.StatusBadGateway)
 	}
 
@@ -473,6 +727,13 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 
 	info.PriceData.Quota = finalQuota
+	if submission != nil {
+		// Record the actual quota already reserved in BillingSession (not the
+		// not-yet-reserved finalQuota); controller updates this after Reserve/Settle.
+		if accErr := service.MarkTaskSubmissionAccepted(submission.OperationID, info.PublicTaskID, string(platform), info.CredentialAccountRef, parsed.UpstreamTaskID, actualPreConsumed); accErr != nil {
+			logger.LogError(c, common.LogText("failed to mark task submission %s accepted (continuing to persist durable task): %v", submission.OperationID, accErr))
+		}
+	}
 
 	return &TaskSubmitResult{
 		UpstreamTaskID: parsed.UpstreamTaskID,
@@ -617,16 +878,27 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if adaptor == nil {
 		return nil
 	}
-	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+	key, selected, credErr := service.ResolveTaskCredential(channelModel, task)
+	if credErr != nil {
+		return nil
+	}
+	meta := &relaycommon.ChannelMeta{
 		ChannelType:     channelModel.Type,
 		ChannelId:       channelModel.Id,
 		ChannelBaseUrl:  baseURL,
-		ApiKey:          channelModel.Key,
+		ApiKey:          key,
 		ChannelSetting:  channelModel.GetSetting(),
 		HeadersOverride: channelModel.GetHeaderOverride(),
-	}})
+	}
+	if selected != nil {
+		meta.CredentialPoolID = selected.PoolID
+		meta.CredentialSlotID = selected.SlotID
+		meta.CredentialVersionID = selected.VersionID
+		meta.CredentialAccountRef = selected.AccountRef
+	}
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: meta})
 
-	resp, err := adaptor.FetchTask(baseURL, channelModel.Key, task, proxy)
+	resp, err := adaptor.FetchTask(baseURL, key, task, proxy)
 	if err != nil || resp == nil {
 		return nil
 	}

@@ -285,3 +285,19 @@ const (
 	TopUpStatusFailed  = "failed"
 	TopUpStatusExpired = "expired"
 )
+
+// Unified upstream credential pool settings (disabled by default).
+var (
+	CredentialPoolEnabled                 = false
+	CredentialPoolTaskReliabilityEnabled  = false
+	CredentialPoolHealthEnforce           = false
+	CredentialPoolSafeRetryEnabled        = false
+	CredentialPoolSecretDir               = ""
+	CredentialPoolAllowedEnvPrefix        = "NEW_API_CREDENTIAL_POOL_SECRET_"
+	CredentialPoolAllowEnvRefs            = false
+	CredentialPoolStaleSnapshotSeconds    = 120
+	CredentialPoolReconcileAlertThreshold = 3
+	CredentialPoolReconcileManualMinutes  = 15
+	CredentialPoolReconcileFreezeMinutes  = 4320
+	CredentialPoolFingerprintKeyEnv       = "CREDENTIAL_POOL_FINGERPRINT_KEY"
+)

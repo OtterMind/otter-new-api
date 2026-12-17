@@ -486,6 +486,21 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 			return nil, err
 		}
 		fullRequestURL = targetURL.String()
+		common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, targetURL.Scheme+"://"+targetURL.Host)
+	}
+	allowedOrigins, pooledEnforced, originErr := resolvePooledAllowedOrigins(c, nil, info)
+	if originErr != nil {
+		return nil, pooledOriginResolveError(c, originErr)
+	}
+	if pooledEnforced {
+		if pooledTLSInsecureSkipVerify(info) {
+			logger.LogWarn(c, common2.LogText("pooled websocket request rejected: insecure TLS verification is forbidden"))
+			return nil, types.NewErrorWithStatusCode(errPooledInsecureTLS, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		}
+		if err := validatePooledWebSocketRequest(fullRequestURL, targetHeader, allowedOrigins); err != nil {
+			logger.LogWarn(c, common2.LogText("pooled websocket request rejected by final origin check: %v", err))
+			return nil, types.NewErrorWithStatusCode(service.ErrCredentialPoolOriginDenied, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		}
 	}
 	dialer := *websocket.DefaultDialer
 	if info.ChannelSetting.Proxy != "" {
@@ -495,7 +510,7 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		}
 		dialer.Proxy = http.ProxyURL(proxyURL)
 	}
-	if info.ChannelSetting.TLSInsecureSkipVerify {
+	if !pooledEnforced && info.ChannelSetting.TLSInsecureSkipVerify {
 		dialer.TLSClientConfig = common2.InsecureTLSConfig
 	}
 	targetConn, resp, err := dialer.DialContext(c.Request.Context(), fullRequestURL, targetHeader)
@@ -525,6 +540,115 @@ func toWebSocketURL(raw string) string {
 	}
 }
 
+var errPooledInsecureTLS = errors.New("insecure TLS verification is not allowed for credential pool requests")
+
+func resolvePooledAllowedOrigins(c *gin.Context, req *http.Request, info *common.RelayInfo) ([]string, bool, error) {
+	if c != nil && c.Request != nil {
+		if origins, ok := service.PooledAllowedOriginsFromContext(c.Request.Context()); ok {
+			return origins, true, nil
+		}
+	}
+	if req != nil {
+		if origins, ok := service.PooledAllowedOriginsFromContext(req.Context()); ok {
+			return origins, true, nil
+		}
+	}
+	var poolID int64
+	if info != nil && info.ChannelMeta != nil && info.ChannelMeta.CredentialPoolID > 0 {
+		poolID = info.ChannelMeta.CredentialPoolID
+	}
+	if poolID <= 0 && c != nil {
+		poolID = common2.GetContextKeyInt64(c, appconstant.ContextKeyCredentialPoolID)
+	}
+	if poolID <= 0 {
+		return nil, false, nil
+	}
+	origins, err := service.ResolvePoolAllowedOrigins(poolID)
+	if err != nil {
+		return nil, true, err
+	}
+	return origins, true, nil
+}
+
+func pooledOriginResolveError(c *gin.Context, err error) *types.NewAPIError {
+	logger.LogWarn(c, common2.LogText("pooled request allowed origin resolution failed: %v", err))
+	if errors.Is(err, service.ErrCredentialPoolOriginDenied) {
+		return types.NewErrorWithStatusCode(service.ErrCredentialPoolOriginDenied, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	}
+	return types.NewErrorWithStatusCode(service.ErrCredentialPoolUnavailable, types.ErrorCodeAccessDenied, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+}
+
+func pooledTLSInsecureSkipVerify(info *common.RelayInfo) bool {
+	if common2.TLSInsecureSkipVerify {
+		return true
+	}
+	return info != nil && info.ChannelMeta != nil && info.ChannelSetting.TLSInsecureSkipVerify
+}
+
+func validatePooledHTTPRequest(req *http.Request, allowedOrigins []string) error {
+	if err := service.ValidateFinalPooledRequestURL(req, allowedOrigins); err != nil {
+		return err
+	}
+	if req != nil && req.Header != nil {
+		hostValues := req.Header.Values("Host")
+		if len(hostValues) > 1 {
+			return fmt.Errorf("%w: multiple Host headers are not allowed", service.ErrCredentialPoolOriginDenied)
+		}
+		if len(hostValues) == 1 {
+			headerHost := strings.TrimSpace(hostValues[0])
+			if headerHost == "" {
+				return fmt.Errorf("%w: empty Host header is not allowed", service.ErrCredentialPoolOriginDenied)
+			}
+			if headerHost != strings.TrimSpace(req.Host) {
+				checkReq := *req
+				checkReq.Host = headerHost
+				if err := service.ValidateFinalPooledRequestURL(&checkReq, allowedOrigins); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validatePooledWebSocketRequest(rawURL string, header http.Header, allowedOrigins []string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" || strings.ContainsAny(rawURL, "\r\n\x00") {
+		return fmt.Errorf("%w: invalid websocket URL", service.ErrCredentialPoolOriginDenied)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed == nil {
+		return fmt.Errorf("%w: invalid websocket URL", service.ErrCredentialPoolOriginDenied)
+	}
+	mappedURL := *parsed
+	switch strings.ToLower(strings.TrimSpace(parsed.Scheme)) {
+	case "ws":
+		mappedURL.Scheme = "http"
+	case "wss":
+		mappedURL.Scheme = "https"
+	default:
+		return fmt.Errorf("%w: unsupported websocket URL scheme", service.ErrCredentialPoolOriginDenied)
+	}
+	checkReq := &http.Request{
+		URL:    &mappedURL,
+		Header: header,
+	}
+	if header != nil {
+		hostValues := header.Values("Host")
+		if len(hostValues) > 1 {
+			return fmt.Errorf("%w: multiple Host headers are not allowed", service.ErrCredentialPoolOriginDenied)
+		}
+		if len(hostValues) == 1 {
+			headerHost := strings.TrimSpace(hostValues[0])
+			if headerHost == "" {
+				return fmt.Errorf("%w: empty Host header is not allowed", service.ErrCredentialPoolOriginDenied)
+			}
+			checkReq.Host = headerHost
+		}
+	}
+	return service.ValidateFinalPooledRequestURL(checkReq, allowedOrigins)
+}
+
 func DoRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	return doRequest(c, req, info)
 }
@@ -536,6 +660,24 @@ func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	allowedOrigins, pooledEnforced, originErr := resolvePooledAllowedOrigins(c, req, info)
+	if originErr != nil {
+		return nil, pooledOriginResolveError(c, originErr)
+	}
+	if pooledEnforced {
+		if pooledTLSInsecureSkipVerify(info) {
+			logger.LogWarn(c, common2.LogText("pooled request rejected: insecure TLS verification is forbidden"))
+			return nil, types.NewErrorWithStatusCode(errPooledInsecureTLS, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		}
+		if err := validatePooledHTTPRequest(req, allowedOrigins); err != nil {
+			logger.LogWarn(c, common2.LogText("pooled request rejected by final origin check: %v", err))
+			return nil, types.NewErrorWithStatusCode(service.ErrCredentialPoolOriginDenied, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		}
+		// Attach pooled allowed origins onto req's existing context so transport-level
+		// origin guards also enforce it without altering req's cancellation semantics.
+		req = req.WithContext(service.WithPooledAllowedOrigins(req.Context(), allowedOrigins))
+	}
+
 	client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)

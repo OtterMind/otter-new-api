@@ -52,6 +52,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		os.Exit(jsplugin.RunCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "credential-pool" {
+		os.Exit(service.RunCredentialPoolCLI(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	startTime := time.Now()
 	kitutil.SetLogging(common.SysLog, func(message string) {
 		logger.LogError(nil, message)
@@ -116,13 +119,28 @@ func main() {
 	// request runs without the uploaded plugins.
 	controller.SyncTaskPluginsOnce()
 
+	if common.CredentialPoolEnabled {
+		if err := service.ReloadCredentialPoolSnapshot(context.Background()); err != nil {
+			common.SysError(common.LogText("failed to load credential pool snapshot: %s", err.Error()))
+			service.SyncTopicLoadFailed(model.SyncTopicCredentialPools, err)
+		}
+	}
+
 	// Every node reloads a topic within seconds of a write to it on any node.
 	// The periodic reloads below stay for writes that do not bump a topic.
 	service.RegisterSyncTopic(model.SyncTopicOptions, func(context.Context) error { return model.LoadOptionsFromDatabase() })
+	if common.CredentialPoolEnabled {
+		service.RegisterSyncTopic(model.SyncTopicCredentialPools, service.ReloadCredentialPoolSnapshot)
+	}
 	if common.MemoryCacheEnabled || common.IsMasterNode {
 		service.RegisterSyncTopic(model.SyncTopicChannels, func(ctx context.Context) error {
 			if common.MemoryCacheEnabled {
 				model.InitChannelCache()
+			}
+			if common.CredentialPoolEnabled {
+				if err := service.ReloadCredentialPoolSnapshot(ctx); err != nil {
+					return err
+				}
 			}
 			return service.ScanScheduledPlugins(ctx)
 		})

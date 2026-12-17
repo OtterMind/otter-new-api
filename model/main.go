@@ -380,6 +380,12 @@ func migrateDB() error {
 		&UserAccessToken{},
 		&UserModelDiscount{},
 		&GroupModelDiscountSet{},
+		&CredentialPool{},
+		&CredentialSlot{},
+		&CredentialVersion{},
+		&CredentialHealth{},
+		&TaskSubmission{},
+		&TaskBillingEvent{},
 	)
 	if err != nil {
 		return err

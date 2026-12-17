@@ -89,6 +89,9 @@ var channelReadOnlyFields = map[string]struct{}{
 	"balance_updated_time": {},
 	"used_quota":           {},
 	"balance_detail":       {},
+	"credential_pool_id":   {},
+	"fixed_slot_id":        {},
+	"routing_state":        {},
 }
 
 func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]any) {
@@ -112,6 +115,15 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 	}
 	if _, ok := requestData["balance_detail"]; ok {
 		channel.BalanceDetail = nil
+	}
+	if _, ok := requestData["credential_pool_id"]; ok {
+		channel.CredentialPoolID = nil
+	}
+	if _, ok := requestData["fixed_slot_id"]; ok {
+		channel.FixedSlotID = nil
+	}
+	if _, ok := requestData["routing_state"]; ok {
+		channel.RoutingState = ""
 	}
 }
 

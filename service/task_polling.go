@@ -112,6 +112,11 @@ func sweepTimedOutTasks(ctx context.Context) {
 	timedOutCount := 0
 
 	for _, task := range tasks {
+		if task.PrivateData.ReconcileState == "manual_review" || task.PrivateData.ReconcileState == "pending" {
+			// Tasks under independent reconciliation/manual review are handled by the
+			// reconciliation workflow, never auto-timed-out by the normal sweep.
+			continue
+		}
 		isLegacy := task.SubmitTime > 0 && task.SubmitTime < model.TaskRefundLegacyCutoff
 
 		oldStatus := task.Status
@@ -125,6 +130,20 @@ func sweepTimedOutTasks(ctx context.Context) {
 			task.Quota = 0
 		} else {
 			task.FailReason = reason
+		}
+
+		if shouldUseTransactionalTaskBilling(task) {
+			won, err := FinalizeTaskTerminalTransactional(ctx, nil, task, oldStatus, nil, task.FailReason)
+			if err != nil {
+				logger.LogError(ctx, common.LogText("sweepTimedOutTasks transactional finalize error for task %s: %v", task.TaskID, err))
+				continue
+			}
+			if !won {
+				logger.LogInfo(ctx, common.LogText("sweepTimedOutTasks: task %s already transitioned, skip", task.TaskID))
+				continue
+			}
+			timedOutCount++
+			continue
 		}
 
 		won, err := task.UpdateWithStatus(oldStatus)
@@ -172,7 +191,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 
 	common.SysLog(common.LogText("task progress polling started"))
 	sweepTimedOutTasks(ctx)
-	allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
+	allTasks := model.GetUnfinishedPollableSyncTasks(constant.TaskQueryLimit)
 	summary.UnfinishedTasks = len(allTasks)
 	platformTask := make(map[constant.TaskPlatform][]*model.Task)
 	for _, t := range allTasks {
@@ -193,20 +212,24 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			continue
 		}
 		summary.PlatformsScanned++
-		taskChannelM := make(map[int][]string)
-		taskM := make(map[string]*model.Task)
+		var validTasks []*model.Task
 		nullTaskIds := make([]int64, 0)
 		var nullTasks []*model.Task
 		for _, task := range tasks {
 			upstreamID := task.GetUpstreamTaskID()
 			if upstreamID == "" {
+				if isPooledTask(task) || task.OperationID != "" {
+					// Never blindly bulk-fail tracked/pooled tasks with missing upstream ID;
+					// escalate to manual review instead.
+					markTasksManualReview(ctx, []*model.Task{task})
+					continue
+				}
 				// 统计失败的未完成任务
 				nullTaskIds = append(nullTaskIds, task.ID)
 				nullTasks = append(nullTasks, task)
 				continue
 			}
-			taskM[upstreamID] = task
-			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
+			validTasks = append(validTasks, task)
 		}
 		if len(nullTaskIds) > 0 {
 			summary.NullTasksFailed += len(nullTaskIds)
@@ -221,17 +244,275 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 				reportFailedTasks(nullTasks, "")
 			}
 		}
-		if len(taskChannelM) == 0 {
+		if len(validTasks) == 0 {
 			continue
 		}
 
-		DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
+		// Partition BEFORE building any upstream_task_id map so two accounts or
+		// credential versions sharing the same upstream ID never overwrite each other.
+		dispatchPartitionedPlatformUpdate(ctx, platform, validTasks)
 	}
 	if report != nil && ctx.Err() == nil {
 		report(totalPlatforms, totalPlatforms)
 	}
 	common.SysLog(common.LogText("task progress polling finished"))
 	return summary
+}
+
+type taskPollPartitionKey struct {
+	channelID           int
+	platform            constant.TaskPlatform
+	credentialVersionID int64
+	account             string
+}
+
+func taskPartitionKey(task *model.Task) taskPollPartitionKey {
+	account := task.PrivateData.CredentialAccount
+	if task.PrivateData.CredentialAccountRef != "" {
+		account = task.PrivateData.CredentialAccountRef
+	}
+	return taskPollPartitionKey{
+		channelID:           task.ChannelId,
+		platform:            task.Platform,
+		credentialVersionID: task.CredentialVersionID,
+		account:             account,
+	}
+}
+
+func isPooledTask(task *model.Task) bool {
+	if task == nil {
+		return false
+	}
+	return task.CredentialVersionID > 0 || task.PrivateData.CredentialPoolID > 0
+}
+
+func dispatchPartitionedPlatformUpdate(ctx context.Context, platform constant.TaskPlatform, tasks []*model.Task) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if platform == constant.TaskPlatformMidjourney || len(tasks) == 0 {
+		return
+	}
+	adaptor := GetTaskAdaptorFunc(platform)
+	if adaptor == nil {
+		return
+	}
+
+	var keys []taskPollPartitionKey
+	partitions := make(map[taskPollPartitionKey][]*model.Task)
+	for _, task := range tasks {
+		if task == nil || task.PrivateData.ReconcileState == "manual_review" {
+			continue
+		}
+		pk := taskPartitionKey(task)
+		if _, exists := partitions[pk]; !exists {
+			keys = append(keys, pk)
+		}
+		partitions[pk] = append(partitions[pk], task)
+	}
+
+	if batchAdaptor, ok := adaptor.(BatchTaskPollingAdaptor); ok && batchAdaptor.FetchMode() == "batch" {
+		for _, pk := range keys {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := updateBatchPartition(ctx, batchAdaptor, pk, partitions[pk]); err != nil {
+				logger.LogError(ctx, common.LogText("channel #%d version=%d failed to update batch tasks: %s", pk.channelID, pk.credentialVersionID, err.Error()))
+			}
+		}
+		return
+	}
+
+	// Single-task polling: group partitions by channelID for channel-level concurrency
+	// while keeping every task struct intact without flattening by upstream_task_id.
+	byChannel := make(map[int][]*model.Task)
+	for _, pk := range keys {
+		byChannel[pk.channelID] = append(byChannel[pk.channelID], partitions[pk]...)
+	}
+	channelIDs := make([]int, 0, len(byChannel))
+	for chID := range byChannel {
+		channelIDs = append(channelIDs, chID)
+	}
+	sort.Ints(channelIDs)
+
+	var wg sync.WaitGroup
+	for _, channelID := range channelIDs {
+		chTasks := byChannel[channelID]
+		if len(chTasks) == 0 {
+			continue
+		}
+		wg.Add(1)
+		gopool.Go(func() {
+			defer wg.Done()
+			if err := updateVideoChannelTasks(ctx, platform, channelID, chTasks); err != nil {
+				logger.LogError(ctx, common.LogText("Channel #%d failed to update video async tasks: %s", channelID, err.Error()))
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func updateBatchPartition(ctx context.Context, adaptor BatchTaskPollingAdaptor, pk taskPollPartitionKey, tasks []*model.Task) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
+	ch, err := model.CacheGetChannel(pk.channelID)
+	if err != nil {
+		common.SysLog(common.LogText("CacheGetChannel: %v", err))
+		failLegacyChannelLookupTasks(tasks)
+		return err
+	}
+	proxy := ch.GetSetting().Proxy
+	baseURL := ch.GetBaseURL()
+	if baseURL == "" {
+		baseURL = constant.GetChannelBaseURL(ch.Type)
+	}
+	key, selected, credErr := ResolveTaskCredential(ch, tasks[0])
+	if credErr != nil {
+		logger.LogWarn(ctx, common.LogText("batch task credential resolution failed channel_id=%d version_id=%d tasks=%d: %v",
+			ch.Id, pk.credentialVersionID, len(tasks), credErr))
+		if errors.Is(credErr, ErrCredentialVersionRevoked) || errors.Is(credErr, ErrPooledTaskMissingVersion) {
+			markTasksManualReview(ctx, tasks)
+		}
+		return credErr
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelType:     ch.Type,
+			ChannelId:       ch.Id,
+			ChannelBaseUrl:  baseURL,
+			ApiKey:          key,
+			ChannelSetting:  ch.GetSetting(),
+			HeadersOverride: ch.GetHeaderOverride(),
+		},
+	}
+	if selected != nil {
+		info.CredentialPoolID = selected.PoolID
+		info.CredentialSlotID = selected.SlotID
+		info.CredentialVersionID = selected.VersionID
+		info.CredentialAccountRef = selected.AccountRef
+	}
+	adaptor.Init(info)
+
+	// Guard against duplicate upstream IDs even within the same partition by
+	// splitting colliding rows into separate sub-batches.
+	subBatches := splitNonCollidingUpstreamBatches(tasks)
+	var errs []error
+	for _, sub := range subBatches {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := pollTaskBatch(ctx, adaptor, pk.channelID, baseURL, key, proxy, sub); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func splitNonCollidingUpstreamBatches(tasks []*model.Task) [][]*model.Task {
+	var batches [][]*model.Task
+	var seenSets []map[string]struct{}
+	for _, task := range tasks {
+		if task == nil {
+			continue
+		}
+		uid := task.GetUpstreamTaskID()
+		placed := false
+		for i := range batches {
+			if _, dup := seenSets[i][uid]; !dup {
+				batches[i] = append(batches[i], task)
+				seenSets[i][uid] = struct{}{}
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			batches = append(batches, []*model.Task{task})
+			seenSets = append(seenSets, map[string]struct{}{uid: {}})
+		}
+	}
+	return batches
+}
+
+func failLegacyChannelLookupTasks(tasks []*model.Task) {
+	var legacyIDs []int64
+	var legacyTasks []*model.Task
+	for _, t := range tasks {
+		if t == nil {
+			continue
+		}
+		// Never blindly fail/refund pooled or reliability-tracked tasks on a DB/cache channel lookup error.
+		if isPooledTask(t) || t.OperationID != "" {
+			continue
+		}
+		legacyIDs = append(legacyIDs, t.ID)
+		legacyTasks = append(legacyTasks, t)
+	}
+	if len(legacyIDs) == 0 {
+		return
+	}
+	if err := model.TaskBulkUpdateByID(legacyIDs, map[string]any{
+		"fail_reason": "Failed to get the channel information. Please contact the administrator",
+		"status":      "FAILURE",
+		"progress":    "100%",
+	}); err != nil {
+		common.SysLog(common.LogText("UpdateTask error: %v", err))
+	} else {
+		reportFailedTasks(legacyTasks, "Failed to get the channel information. Please contact the administrator")
+	}
+}
+
+func updateVideoChannelTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, tasks []*model.Task) error {
+	logger.LogInfo(ctx, common.LogText("Channel #%d pending video tasks: %d", channelId, len(tasks)))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if len(tasks) == 0 {
+		return nil
+	}
+	ch, err := model.CacheGetChannel(channelId)
+	if err != nil {
+		failLegacyChannelLookupTasks(tasks)
+		return fmt.Errorf("CacheGetChannel failed: %w", err)
+	}
+	adaptor := GetTaskAdaptorFunc(platform)
+	if adaptor == nil {
+		return fmt.Errorf("video adaptor not found")
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelType:     ch.Type,
+			ChannelId:       ch.Id,
+			ChannelBaseUrl:  ch.GetBaseURL(),
+			ChannelSetting:  ch.GetSetting(),
+			HeadersOverride: ch.GetHeaderOverride(),
+		},
+	}
+	if !ch.IsPooled() || !common.CredentialPoolEnabled {
+		info.ApiKey = ch.Key
+	}
+	adaptor.Init(info)
+	disablePollingSleep := ch.GetOtherSettings().DisableTaskPollingSleep
+	for i, task := range tasks {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := updateVideoSingleTaskModel(ctx, adaptor, ch, task); err != nil {
+			logger.LogError(ctx, common.LogText("Failed to update video task %s: %s", task.TaskID, err.Error()))
+		}
+		if disablePollingSleep || i == len(tasks)-1 {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(1 * time.Second):
+		}
+	}
+	return nil
 }
 
 // DispatchPlatformUpdate 按平台分发轮询更新
@@ -309,36 +590,72 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 			tasks = append(tasks, task)
 		}
 	}
-	// The channel type tells plugin adaptors whether the upstream is another
-	// New API gateway, the same signal submission derives from the request.
-	info := &relaycommon.RelayInfo{}
-	info.ChannelMeta = &relaycommon.ChannelMeta{
-		ChannelType:     ch.Type,
-		ChannelId:       ch.Id,
-		ChannelBaseUrl:  baseURL,
-		ChannelSetting:  ch.GetSetting(),
-		HeadersOverride: ch.GetHeaderOverride(),
+	// A batch query carries one credential, so group at minimum by channel,
+	// platform/protocol, credential account, and credential version.
+	type batchGroupKey struct {
+		channelID           int
+		platform            constant.TaskPlatform
+		account             string
+		credentialVersionID int64
 	}
-	info.ApiKey = ch.Key
-	adaptor.Init(info)
-	// A batch query carries one credential, so it holds only the tasks one
-	// credential account submitted: another account's answer could report a
-	// finished task missing and refund it.
-	var accounts []string
-	batches := make(map[string][]*model.Task)
+	var groupKeys []batchGroupKey
+	batches := make(map[batchGroupKey][]*model.Task)
 	for _, task := range tasks {
-		account := task.PrivateData.CredentialAccount
-		if _, ok := batches[account]; !ok {
-			accounts = append(accounts, account)
+		if task.PrivateData.ReconcileState == "manual_review" {
+			continue
 		}
-		batches[account] = append(batches[account], task)
+		account := task.PrivateData.CredentialAccount
+		if task.PrivateData.CredentialAccountRef != "" {
+			account = task.PrivateData.CredentialAccountRef
+		}
+		gk := batchGroupKey{
+			channelID:           ch.Id,
+			platform:            task.Platform,
+			account:             account,
+			credentialVersionID: task.CredentialVersionID,
+		}
+		if _, ok := batches[gk]; !ok {
+			groupKeys = append(groupKeys, gk)
+		}
+		batches[gk] = append(batches[gk], task)
 	}
 	var errs []error
-	for _, account := range accounts {
+	for _, gk := range groupKeys {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := pollTaskBatch(ctx, adaptor, channelId, baseURL, ch.Key, proxy, batches[account]); err != nil {
+		groupTasks := batches[gk]
+		if len(groupTasks) == 0 {
+			continue
+		}
+		key, selected, credErr := ResolveTaskCredential(ch, groupTasks[0])
+		if credErr != nil {
+			logger.LogWarn(ctx, common.LogText("batch task credential resolution failed channel_id=%d version_id=%d tasks=%d: %v",
+				ch.Id, gk.credentialVersionID, len(groupTasks), credErr))
+			if errors.Is(credErr, ErrCredentialVersionRevoked) || errors.Is(credErr, ErrPooledTaskMissingVersion) {
+				markTasksManualReview(ctx, groupTasks)
+			}
+			errs = append(errs, credErr)
+			continue
+		}
+		info := &relaycommon.RelayInfo{
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelType:     ch.Type,
+				ChannelId:       ch.Id,
+				ChannelBaseUrl:  baseURL,
+				ApiKey:          key,
+				ChannelSetting:  ch.GetSetting(),
+				HeadersOverride: ch.GetHeaderOverride(),
+			},
+		}
+		if selected != nil {
+			info.CredentialPoolID = selected.PoolID
+			info.CredentialSlotID = selected.SlotID
+			info.CredentialVersionID = selected.VersionID
+			info.CredentialAccountRef = selected.AccountRef
+		}
+		adaptor.Init(info)
+		if err := pollTaskBatch(ctx, adaptor, channelId, baseURL, key, proxy, groupTasks); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -361,12 +678,29 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 	}
 	switch classifyPollHTTP(resp.StatusCode) {
 	case pollClassNotFound:
+		var legacyNotFound []*model.Task
+		var pooledNotFound []*model.Task
 		for _, task := range tasks {
-			if task != nil {
-				logger.LogWarn(ctx, common.LogText("task %s poll %s (failures=%d, http=%d): %s", task.TaskID, pollClassNotFound, task.PrivateData.PollFailures, resp.StatusCode, unrecognizedPollDetail("", responseBody)))
+			if task == nil {
+				continue
+			}
+			logger.LogWarn(ctx, common.LogText("task %s poll %s (failures=%d, http=%d): %s", task.TaskID, pollClassNotFound, task.PrivateData.PollFailures, resp.StatusCode, unrecognizedPollDetail("", responseBody)))
+			if isPooledTask(task) {
+				pooledNotFound = append(pooledNotFound, task)
+			} else {
+				legacyNotFound = append(legacyNotFound, task)
 			}
 		}
-		return failTasksFromPoll(ctx, adaptor, tasks, "Upstream task not found")
+		var err1, err2 error
+		if len(pooledNotFound) > 0 {
+			// Batch 404 on pooled credentials is ambiguous (e.g. account/endpoint mismatch);
+			// never blindly auto-refund the entire batch.
+			err1 = recordPollFailureForTasks(ctx, adaptor, pooledNotFound, pollClassNotFound, resp.StatusCode, unrecognizedPollDetail("", responseBody))
+		}
+		if len(legacyNotFound) > 0 {
+			err2 = failTasksFromPoll(ctx, adaptor, legacyNotFound, "Upstream task not found")
+		}
+		return errors.Join(err1, err2)
 	case pollClassAuth:
 		logger.LogWarn(ctx, common.LogText("task poll auth failure channel_id=%d http=%d", channelId, resp.StatusCode))
 		return recordPollFailureForTasks(ctx, adaptor, tasks, pollClassAuth, resp.StatusCode, "")
@@ -441,6 +775,17 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 
 		isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 		terminalTransition := isDone && snap.Status != task.Status
+		if terminalTransition && shouldUseTransactionalTaskBilling(task) {
+			won, updateErr := FinalizeTaskTerminalTransactional(ctx, adaptor, task, snap.Status, &responseItem.TaskInfo, task.FailReason)
+			if updateErr != nil {
+				common.SysLog(common.LogText("UpdateSunoTask transactional finalize error: %s", updateErr.Error()))
+				continue
+			}
+			if !won {
+				logger.LogWarn(ctx, common.LogText("Batch task %s already transitioned by another process, skip billing", task.TaskID))
+			}
+			continue
+		}
 		won, updateErr := task.UpdateWithStatus(snap.Status)
 		if updateErr != nil {
 			common.SysLog(common.LogText("UpdateSunoTask task error: %s", updateErr.Error()))
@@ -498,23 +843,13 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	}
 	cacheGetChannel, err := model.CacheGetChannel(channelId)
 	if err != nil {
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
-		var failedIDs []int64
+		var affected []*model.Task
 		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
+			if t, ok := taskM[upstreamID]; ok && t != nil {
+				affected = append(affected, t)
 			}
 		}
-		errUpdate := model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": "Failed to get the channel information. Please contact the administrator",
-			"status":      "FAILURE",
-			"progress":    "100%",
-		})
-		if errUpdate != nil {
-			common.SysLog(common.LogText("UpdateVideoTask error: %v", errUpdate))
-		} else {
-			reportFailedTasks(bulkFailedTasks(taskIds, taskM), "Failed to get the channel information. Please contact the administrator")
-		}
+		failLegacyChannelLookupTasks(affected)
 		return fmt.Errorf("CacheGetChannel failed: %w", err)
 	}
 	adaptor := GetTaskAdaptorFunc(platform)
@@ -529,7 +864,9 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 		ChannelSetting:  cacheGetChannel.GetSetting(),
 		HeadersOverride: cacheGetChannel.GetHeaderOverride(),
 	}
-	info.ApiKey = cacheGetChannel.Key
+	if !cacheGetChannel.IsPooled() || !common.CredentialPoolEnabled {
+		info.ApiKey = cacheGetChannel.Key
+	}
 	adaptor.Init(info)
 	disablePollingSleep := cacheGetChannel.GetOtherSettings().DisableTaskPollingSleep
 	for i, taskId := range taskIds {
@@ -554,25 +891,54 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 }
 
 func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	baseURL := constant.GetChannelBaseURL(ch.Type)
-	if ch.GetBaseURL() != "" {
-		baseURL = ch.GetBaseURL()
-	}
-	proxy := ch.GetSetting().Proxy
-
 	task := taskM[taskId]
 	if task == nil {
 		logger.LogError(ctx, common.LogText("Task %s not found in taskM", taskId))
 		return fmt.Errorf("task %s not found", taskId)
 	}
-	key := ch.Key
+	return updateVideoSingleTaskModel(ctx, adaptor, ch, task)
+}
 
-	privateData := task.PrivateData
-	if privateData.Key != "" {
-		key = privateData.Key
+func updateVideoSingleTaskModel(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, task *model.Task) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if task == nil {
+		return errors.New("task is nil")
+	}
+	taskId := task.GetUpstreamTaskID()
+	baseURL := constant.GetChannelBaseURL(ch.Type)
+	if ch.GetBaseURL() != "" {
+		baseURL = ch.GetBaseURL()
+	}
+	proxy := ch.GetSetting().Proxy
+	if task.PrivateData.ReconcileState == "manual_review" {
+		return nil
+	}
+	key, selected, credErr := ResolveTaskCredential(ch, task)
+	if credErr != nil {
+		logger.LogWarn(ctx, common.LogText("task %s credential resolution failed channel_id=%d version_id=%d: %v",
+			task.TaskID, ch.Id, task.CredentialVersionID, credErr))
+		if errors.Is(credErr, ErrCredentialVersionRevoked) || errors.Is(credErr, ErrPooledTaskMissingVersion) {
+			markTasksManualReview(ctx, []*model.Task{task})
+		}
+		return credErr
+	}
+	if selected != nil {
+		adaptor.Init(&relaycommon.RelayInfo{
+			ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelType:          ch.Type,
+				ChannelId:            ch.Id,
+				ChannelBaseUrl:       baseURL,
+				ApiKey:               key,
+				CredentialPoolID:     selected.PoolID,
+				CredentialSlotID:     selected.SlotID,
+				CredentialVersionID:  selected.VersionID,
+				CredentialAccountRef: selected.AccountRef,
+				ChannelSetting:       ch.GetSetting(),
+				HeadersOverride:      ch.GetHeaderOverride(),
+			},
+		})
 	}
 	snap := task.Snapshot()
 	resp, err := adaptor.FetchTask(baseURL, key, task, proxy)
@@ -590,6 +956,11 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	switch classifyPollHTTP(resp.StatusCode) {
 	case pollClassNotFound:
 		logger.LogWarn(ctx, common.LogText("task %s poll %s (failures=%d, http=%d): %s", task.TaskID, pollClassNotFound, task.PrivateData.PollFailures, resp.StatusCode, unrecognizedPollDetail("", responseBody)))
+		if isPooledTask(task) {
+			// Ambiguous 404 on a pooled task must not trigger blind auto-refund;
+			// escalate after threshold to manual review.
+			return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassNotFound, resp.StatusCode, unrecognizedPollDetail("", responseBody))
+		}
 		return failTaskFromPoll(ctx, adaptor, task, snap.Status, "Upstream task not found")
 	case pollClassAuth:
 		logger.LogWarn(ctx, common.LogText("task poll auth failure channel_id=%d task=%s http=%d", ch.Id, task.TaskID, resp.StatusCode))
@@ -680,6 +1051,15 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 	if isDone && snap.Status != task.Status {
+		if shouldUseTransactionalTaskBilling(task) {
+			won, err := FinalizeTaskTerminalTransactional(ctx, adaptor, task, snap.Status, taskResult, task.FailReason)
+			if err != nil {
+				logger.LogError(ctx, common.LogText("Transactional finalize failed for task %s: %s", task.TaskID, err.Error()))
+			} else if !won {
+				logger.LogWarn(ctx, common.LogText("Task %s CAS lost or disposition already settled, skip billing", task.TaskID))
+			}
+			return nil
+		}
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("UpdateWithStatus failed for task %s: %s", task.TaskID, err.Error()))
@@ -702,6 +1082,34 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 
 	return nil
+}
+
+func shouldUseTransactionalTaskBilling(task *model.Task) bool {
+	if task == nil {
+		return false
+	}
+	return common.CredentialPoolTaskReliabilityEnabled || task.CredentialVersionID > 0 || task.OperationID != ""
+}
+
+func markTasksManualReview(ctx context.Context, tasks []*model.Task) {
+	for _, task := range tasks {
+		if task == nil || task.PrivateData.ReconcileState == "manual_review" {
+			continue
+		}
+		fromStatus := task.Status
+		task.PrivateData.ReconcileState = "manual_review"
+		if _, err := task.UpdateWithStatus(fromStatus); err != nil {
+			logger.LogWarn(ctx, common.LogText("failed to flag task %s for manual review: %v", task.TaskID, err))
+			continue
+		}
+		if task.OperationID != "" {
+			if err := model.UpdateTaskSubmissionFields(task.OperationID, map[string]any{
+				"state": model.TaskSubmissionStateManualReview,
+			}); err != nil {
+				logger.LogWarn(ctx, common.LogText("failed to sync manual_review submission for task %s: %v", task.TaskID, err))
+			}
+		}
+	}
 }
 
 // finalizeTerminalTask 终态统一收尾（状态 CAS 赢家调用，恰好一次）：采样 + 结算 + 失败兜底退款。
@@ -862,6 +1270,34 @@ func unrecognizedPollDetail(reason string, body []byte) string {
 
 func recordPollFailure(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, fromStatus model.TaskStatus, class string, statusCode int, detail string) error {
 	task.PrivateData.PollFailures++
+	// For pooled tasks, ambiguous poll failures (auth/404/transient/transport/
+	// unrecognized/hook errors) must never trigger blind automatic refunds.
+	// Escalate to manual_review once consecutive failures reach the alert/give-up cutoff.
+	if isPooledTask(task) {
+		alertCutoff := max(common.CredentialPoolReconcileAlertThreshold, 1)
+		escalate := (constant.TaskPollMaxFailures > 0 && task.PrivateData.PollFailures >= constant.TaskPollMaxFailures) ||
+			((class == pollClassAuth || class == pollClassNotFound) && task.PrivateData.PollFailures >= alertCutoff)
+		if escalate || task.PrivateData.PollFailures >= alertCutoff || class == pollClassUnrecognized || class == pollClassHookError {
+			logger.LogWarn(ctx, common.LogText("pooled task %s poll %s (failures=%d, http=%d, escalate=%t): %s",
+				task.TaskID, class, task.PrivateData.PollFailures, statusCode, escalate, detail))
+		}
+		if escalate {
+			task.PrivateData.ReconcileState = "manual_review"
+		}
+		if _, err := task.UpdateWithStatus(fromStatus); err != nil {
+			return err
+		}
+		if escalate && task.OperationID != "" {
+			if err := model.UpdateTaskSubmissionFields(task.OperationID, map[string]any{
+				"state":      model.TaskSubmissionStateManualReview,
+				"last_error": fmt.Sprintf("poll_%s_http_%d", class, statusCode),
+			}); err != nil {
+				logger.LogWarn(ctx, common.LogText("failed to sync manual_review submission for task %s: %v", task.TaskID, err))
+			}
+		}
+		return nil
+	}
+
 	// TASK_POLL_MAX_FAILURES <= 0 disables the consecutive-failure cutoff, matching
 	// TASK_TIMEOUT_MINUTES semantics; the 72h sweep (TASK_TIMEOUT_MINUTES default
 	// 4320) remains the only backstop.
@@ -903,6 +1339,10 @@ func failTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 		task.FinishTime = now
 	}
 	task.FailReason = reason
+	if shouldUseTransactionalTaskBilling(task) {
+		_, err := FinalizeTaskTerminalTransactional(ctx, adaptor, task, fromStatus, relaycommon.FailTaskInfo(reason), reason)
+		return err
+	}
 	won, err := task.UpdateWithStatus(fromStatus)
 	if err != nil {
 		return err

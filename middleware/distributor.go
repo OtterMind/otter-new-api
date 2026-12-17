@@ -102,7 +102,7 @@ func Distribute() func(c *gin.Context) {
 			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 			var selectErr *service.ChannelSelectError
 			if value, exists := c.Get(contextKeyTaskPluginEndpointSelection); exists && !pinned {
-				if selected, ok := value.(taskPluginEndpointSelection); ok && selected.Model == modelRequest.Model && selected.Channel != nil && selected.Channel.Status == common.ChannelStatusEnabled {
+				if selected, ok := value.(taskPluginEndpointSelection); ok && selected.Model == modelRequest.Model && selected.Channel != nil && selected.Channel.IsEligibleForNewRequests() {
 					if matches, _ := model.ChannelSatisfiesFilters(selected.Channel, modelRequest.Model, constraints.Filters); matches {
 						channel = selected.Channel
 					}
@@ -132,7 +132,20 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
-		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		if channel != nil && setupErr != nil {
+			statusCode := setupErr.StatusCode
+			if statusCode < http.StatusBadRequest || statusCode > 599 {
+				statusCode = http.StatusServiceUnavailable
+			}
+			logger.LogWarn(c, common.LogText("selected channel setup failed: channel_id=%d code=%s error=%s", channel.Id, setupErr.GetErrorCode(), setupErr.Error()))
+			message := "selected channel is temporarily unavailable"
+			if setupErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
+				message = "upstream credential unavailable"
+			}
+			abortWithOpenAiMessage(c, statusCode, message, setupErr.GetErrorCode())
+			return
+		}
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
@@ -620,6 +633,15 @@ func getTaskOriginModelName(c *gin.Context) string {
 
 func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, modelName string) *types.NewAPIError {
 	c.Set("original_model", modelName) // for retry
+	// Clear any stale key and pooled credential identity before every attempt,
+	// including early errors and intentional nil-channel query paths.
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "")
+	common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
+	common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, 0)
+	common.SetContextKey(c, constant.ContextKeyCredentialPoolID, int64(0))
+	common.SetContextKey(c, constant.ContextKeyCredentialSlotID, int64(0))
+	common.SetContextKey(c, constant.ContextKeyCredentialVersionID, int64(0))
+	common.SetContextKey(c, constant.ContextKeyCredentialAccountRef, "")
 	expectedPlugin := c.GetString("expected_task_plugin_key")
 	if channel == nil {
 		logTaskPluginChannelDecision(c, nil, modelName, "channel_rejected", "nil_channel")
@@ -715,16 +737,119 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 
-	key, index, newAPIError := channel.GetNextEnabledKey()
-	if newAPIError != nil {
-		return newAPIError
+	var key string
+	var index int
+	var pinnedOriginVersionID int64
+	var originTasks []*model.Task
+	hasOriginTasks := false
+	hasOriginPoolMetadata := false
+	if loadedOriginTasks, ok := common.GetContextKeyType[[]*model.Task](c, constant.ContextKeyOriginTasks); ok && len(loadedOriginTasks) > 0 {
+		originTasks = loadedOriginTasks
+		for _, originTask := range originTasks {
+			if originTask == nil {
+				continue
+			}
+			hasOriginTasks = true
+			if originTask.CredentialVersionID < 0 || originTask.PrivateData.CredentialPoolID < 0 || originTask.PrivateData.CredentialSlotID < 0 {
+				logger.LogWarn(c, common.LogText("origin task has invalid credential metadata: channel_id=%d task_id=%s", channel.Id, originTask.TaskID))
+				return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+			if originTask.ChannelId > 0 && originTask.ChannelId != channel.Id {
+				logger.LogWarn(c, common.LogText("origin task channel mismatch: channel_id=%d task_channel_id=%d task_id=%s", channel.Id, originTask.ChannelId, originTask.TaskID))
+				return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+			taskHasPoolMeta := originTask.CredentialVersionID > 0 ||
+				originTask.PrivateData.CredentialPoolID > 0 ||
+				originTask.PrivateData.CredentialSlotID > 0 ||
+				strings.TrimSpace(originTask.PrivateData.CredentialAccountRef) != ""
+			if taskHasPoolMeta {
+				hasOriginPoolMetadata = true
+				if originTask.CredentialVersionID <= 0 {
+					logger.LogWarn(c, common.LogText("origin task missing credential version: channel_id=%d task_id=%s", channel.Id, originTask.TaskID))
+					return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusConflict, types.ErrOptionWithSkipRetry())
+				}
+				if pinnedOriginVersionID == 0 {
+					pinnedOriginVersionID = originTask.CredentialVersionID
+				} else if pinnedOriginVersionID != originTask.CredentialVersionID {
+					logger.LogWarn(c, common.LogText("origin tasks reference conflicting credential versions: channel_id=%d", channel.Id))
+					return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+				}
+			}
+		}
 	}
-	if channel.ChannelInfo.IsMultiKey {
-		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, true)
-		common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, index)
-	} else {
-		// 必须设置为 false，否则在重试到单个 key 的时候会导致日志显示错误
+	isBoundChannel := channel.IsPooled() || channel.CredentialPoolID != nil
+	if pinnedOriginVersionID > 0 || hasOriginPoolMetadata {
+		if !channel.IsPooled() {
+			logger.LogWarn(c, common.LogText("origin task credential pinned to non-pooled channel: channel_id=%d", channel.Id))
+			return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		for _, originTask := range originTasks {
+			if originTask != nil && originTask.CredentialVersionID != pinnedOriginVersionID {
+				logger.LogWarn(c, common.LogText("origin tasks mix pooled and unpinned credentials: channel_id=%d", channel.Id))
+				return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusConflict, types.ErrOptionWithSkipRetry())
+			}
+		}
+		selected, credErr := service.ResolveCredentialVersionByID(channel, pinnedOriginVersionID)
+		if credErr != nil {
+			logger.LogWarn(c, common.LogText("origin task credential resolution failed: channel_id=%d version_id=%d error=%s", channel.Id, pinnedOriginVersionID, credErr.Error()))
+			statusCode := http.StatusServiceUnavailable
+			if errors.Is(credErr, service.ErrCredentialVersionRevoked) ||
+				errors.Is(credErr, service.ErrCredentialPoolOriginDenied) ||
+				errors.Is(credErr, model.ErrCredentialSlotPoolMismatch) {
+				statusCode = http.StatusBadRequest
+			}
+			return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, statusCode, types.ErrOptionWithSkipRetry())
+		}
+		for _, originTask := range originTasks {
+			if originTask == nil {
+				continue
+			}
+			if (originTask.PrivateData.CredentialPoolID > 0 && originTask.PrivateData.CredentialPoolID != selected.PoolID) ||
+				(originTask.PrivateData.CredentialSlotID > 0 && originTask.PrivateData.CredentialSlotID != selected.SlotID) ||
+				(strings.TrimSpace(originTask.PrivateData.CredentialAccountRef) != "" && strings.TrimSpace(originTask.PrivateData.CredentialAccountRef) != selected.AccountRef) {
+				logger.LogWarn(c, common.LogText("origin task provenance mismatch: channel_id=%d task_id=%s", channel.Id, originTask.TaskID))
+				return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+		}
+		key = selected.Secret
+		common.SetContextKey(c, constant.ContextKeyCredentialPoolID, selected.PoolID)
+		common.SetContextKey(c, constant.ContextKeyCredentialSlotID, selected.SlotID)
+		common.SetContextKey(c, constant.ContextKeyCredentialVersionID, selected.VersionID)
+		common.SetContextKey(c, constant.ContextKeyCredentialAccountRef, selected.AccountRef)
 		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
+	} else if isBoundChannel {
+		if hasOriginTasks {
+			logger.LogWarn(c, common.LogText("origin task on pooled channel has no bound credential version: channel_id=%d", channel.Id))
+			return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusConflict, types.ErrOptionWithSkipRetry())
+		}
+		if !channel.IsPooled() || !common.CredentialPoolEnabled {
+			logger.LogWarn(c, common.LogText("pooled channel blocked because credential pool is disabled or invalid: channel_id=%d", channel.Id))
+			return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
+		selected, poolErr := service.SelectCredentialForChannel(channel, modelName)
+		if poolErr != nil {
+			logger.LogWarn(c, common.LogText("pooled credential selection failed: channel_id=%d error=%s", channel.Id, poolErr.Error()))
+			return types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+		}
+		key = selected.Secret
+		common.SetContextKey(c, constant.ContextKeyCredentialPoolID, selected.PoolID)
+		common.SetContextKey(c, constant.ContextKeyCredentialSlotID, selected.SlotID)
+		common.SetContextKey(c, constant.ContextKeyCredentialVersionID, selected.VersionID)
+		common.SetContextKey(c, constant.ContextKeyCredentialAccountRef, selected.AccountRef)
+		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
+	} else {
+		var newAPIError *types.NewAPIError
+		key, index, newAPIError = channel.GetNextEnabledKey()
+		if newAPIError != nil {
+			return newAPIError
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, true)
+			common.SetContextKey(c, constant.ContextKeyChannelMultiKeyIndex, index)
+		} else {
+			// A retry may switch from a multi-key channel to a single key.
+			common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
+		}
 	}
 	// c.Request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", key))
 	common.SetContextKey(c, constant.ContextKeyChannelKey, key)

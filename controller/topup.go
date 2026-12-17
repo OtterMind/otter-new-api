@@ -29,7 +29,8 @@ func GetTopUpInfo(c *gin.Context) {
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
 	// 获取支付方式
-	payMethods := operation_setting.PayMethods
+	// Clone so the appends below never write into the global PayMethods array.
+	payMethods := slices.Clone(operation_setting.PayMethods)
 	if !complianceConfirmed {
 		payMethods = []map[string]string{}
 	}
@@ -99,22 +100,19 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
-	// 微信支付、支付宝官方直连。先复制一份，避免 append 写入全局 PayMethods 的底层数组。
+	// 微信支付、支付宝官方直连。name 是英文原文，前端负责翻译。
 	enableWechatOfficial := isWechatOfficialTopUpEnabled()
 	enableAlipayOfficial := isAlipayOfficialTopUpEnabled()
-	if enableWechatOfficial || enableAlipayOfficial {
-		payMethods = slices.Clone(payMethods)
-	}
 	if enableWechatOfficial {
 		payMethods = append(payMethods, map[string]string{
-			"name":  "微信支付",
+			"name":  "WeChat Pay",
 			"type":  model.PaymentMethodWechatOfficial,
 			"color": "#07C160",
 		})
 	}
 	if enableAlipayOfficial {
 		payMethods = append(payMethods, map[string]string{
-			"name":  "支付宝",
+			"name":  "Alipay",
 			"type":  model.PaymentMethodAlipayOfficial,
 			"color": "#1677FF",
 		})

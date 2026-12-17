@@ -59,15 +59,21 @@ func requestOfficialPay(c *gin.Context, provider string) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
+	amount := req.Amount
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		// TopUp.Amount holds whole units, so a partial unit would be charged
+		// but never credited.
+		units := decimal.NewFromInt(amount).Div(decimal.NewFromFloat(common.QuotaPerUnit))
+		if !units.IsInteger() {
+			paymentError(c, common.NewMessage("Invalid top-up quota"))
+			return
+		}
+		amount = units.IntPart()
+	}
 	payCents := decimal.NewFromFloat(getPayMoney(req.Amount, group)).Shift(2).Round(0).IntPart()
 	if payCents < 1 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
-	}
-
-	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = decimal.NewFromInt(amount).Div(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart()
 	}
 	tradeNo := fmt.Sprintf("USR%dNO%s%d", id, common.GetRandomString(6), time.Now().Unix())
 	topUp := &model.TopUp{
@@ -141,8 +147,11 @@ func settleOfficialPayNotification(c *gin.Context, provider string, notification
 
 // WechatOfficialNotify handles WeChat Pay v3 payment notifications. WeChat
 // treats any 2xx as handled and retries on 4xx/5xx.
+//
+// Only the credentials are required here, not the enable switch: an order
+// paid before the admin turned the channel off must still be credited.
 func WechatOfficialNotify(c *gin.Context) {
-	if !isWechatOfficialTopUpEnabled() {
+	if !service.WechatPayConfigured() {
 		logger.LogWarn(c.Request.Context(), common.LogText("Official payment webhook rejected reason=webhook_disabled provider=%s client_ip=%s", model.PaymentProviderWechatOfficial, c.ClientIP()))
 		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "FAIL", "message": "disabled"})
 		return
@@ -161,9 +170,10 @@ func WechatOfficialNotify(c *gin.Context) {
 }
 
 // AlipayOfficialNotify handles Alipay asynchronous notifications. Alipay
-// stops retrying only when the body is exactly "success".
+// stops retrying only when the body is exactly "success". Like WeChat Pay,
+// it needs only the credentials so orders paid before a disable still settle.
 func AlipayOfficialNotify(c *gin.Context) {
-	if !isAlipayOfficialTopUpEnabled() {
+	if !service.AlipayConfigured() {
 		logger.LogWarn(c.Request.Context(), common.LogText("Official payment webhook rejected reason=webhook_disabled provider=%s client_ip=%s", model.PaymentProviderAlipayOfficial, c.ClientIP()))
 		c.String(http.StatusOK, "fail")
 		return

@@ -26,7 +26,12 @@ import (
 	wechatutils "github.com/wechatpay-apiv3/wechatpay-go/utils"
 )
 
-const officialPayRequestTimeout = 15 * time.Second
+const (
+	officialPayRequestTimeout = 15 * time.Second
+	// wechatPayRetryInterval is how long a failed client build is reused, so
+	// bad credentials do not cost a certificate download per notify request.
+	wechatPayRetryInterval = time.Minute
+)
 
 // OfficialPayNotification is a verified WeChat Pay or Alipay payment
 // notification reduced to what top-up settlement needs.
@@ -68,9 +73,16 @@ type wechatPaySession struct {
 	notify      *notify.Handler
 }
 
+type wechatPayFailure struct {
+	fingerprint [32]byte
+	at          time.Time
+	err         error
+}
+
 var (
-	wechatPayMu      sync.Mutex
-	wechatPayCurrent *wechatPaySession
+	wechatPayMu          sync.Mutex
+	wechatPayCurrent     *wechatPaySession
+	wechatPayLastFailure *wechatPayFailure
 )
 
 // getWechatPaySession returns a client bound to the saved credentials. The
@@ -89,7 +101,21 @@ func getWechatPaySession(ctx context.Context) (*wechatPaySession, error) {
 	if wechatPayCurrent != nil && wechatPayCurrent.fingerprint == fingerprint {
 		return wechatPayCurrent, nil
 	}
+	if f := wechatPayLastFailure; f != nil && f.fingerprint == fingerprint && time.Since(f.at) < wechatPayRetryInterval {
+		return nil, f.err
+	}
+	session, err := newWechatPaySession(ctx, creds, fingerprint)
+	if err != nil {
+		wechatPayLastFailure = &wechatPayFailure{fingerprint: fingerprint, at: time.Now(), err: err}
+		return nil, err
+	}
+	wechatPayLastFailure = nil
+	return session, nil
+}
 
+// newWechatPaySession builds the client and notify handler for creds and
+// installs them as the current session. The caller holds wechatPayMu.
+func newWechatPaySession(ctx context.Context, creds wechatPayCredentials, fingerprint [32]byte) (*wechatPaySession, error) {
 	privateKey, err := wechatutils.LoadPrivateKey(creds.PrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("load wechat pay merchant private key: %w", err)

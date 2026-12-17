@@ -61,14 +61,20 @@ func TestAlipayOfficialNotifySettlesOnlyVerifiedExactPayments(t *testing.T) {
 	paymentSetting := operation_setting.GetPaymentSetting()
 	previousSetting := *paymentSetting
 	previousQuotaPerUnit := common.QuotaPerUnit
+	previousDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
+	previousMinTopUp := operation_setting.MinTopUp
 	t.Cleanup(func() {
 		*paymentSetting = previousSetting
 		common.QuotaPerUnit = previousQuotaPerUnit
+		operation_setting.GetGeneralSetting().QuotaDisplayType = previousDisplayType
+		operation_setting.MinTopUp = previousMinTopUp
 	})
 	common.QuotaPerUnit = 500000
 	paymentSetting.ComplianceConfirmed = true
 	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
-	paymentSetting.AlipayEnabled = true
+	// The admin switched the channel off after the order was paid; a
+	// verified notification must still credit it.
+	paymentSetting.AlipayEnabled = false
 	paymentSetting.AlipayAppID = "2021000000000001"
 	paymentSetting.AlipayAppPrivateKey = base64.StdEncoding.EncodeToString(appKeyDER)
 	paymentSetting.AlipayPublicKey = base64.StdEncoding.EncodeToString(alipayPublicDER)
@@ -130,4 +136,22 @@ func TestAlipayOfficialNotifySettlesOnlyVerifiedExactPayments(t *testing.T) {
 			assert.Equal(t, tc.wantQuota, user.Quota)
 		})
 	}
+
+	t.Run("partial token unit is rejected before ordering", func(t *testing.T) {
+		paymentSetting.AlipayEnabled = true
+		operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
+		operation_setting.MinTopUp = 1
+
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/alipay/pay", strings.NewReader(`{"amount":750000}`))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("id", 7)
+		RequestAlipayOfficialPay(ctx)
+
+		assert.Contains(t, recorder.Body.String(), "Invalid top-up quota")
+		var orders int64
+		require.NoError(t, db.Model(&model.TopUp{}).Where("user_id = ?", 7).Count(&orders).Error)
+		assert.Equal(t, int64(1), orders)
+	})
 }

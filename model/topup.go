@@ -258,7 +258,10 @@ func RechargeOfficialPay(tradeNo string, provider string, paidCents int64, calle
 	topUp := &TopUp{}
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
-			return ErrTopUpNotFound
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrTopUpNotFound
+			}
+			return err
 		}
 		if topUp.PaymentProvider != provider {
 			return ErrPaymentMethodMismatch

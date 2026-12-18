@@ -224,23 +224,30 @@ func initTaskArtifactAdaptor(task *model.Task) (relaychannel.TaskAdaptor, error)
 	if adaptor == nil {
 		return nil, errTaskArtifactPluginUnavailable
 	}
-	pluginKey := task.PrivateData.Key
-	if pluginKey == "" {
-		pluginKey = channelModel.Key
+	pluginKey, selected, credErr := service.ResolveTaskCredential(channelModel, task)
+	if credErr != nil {
+		return nil, fmt.Errorf("%w: %v", errTaskArtifactPluginUnavailable, credErr)
 	}
 	baseURL := channelModel.GetBaseURL()
 	if baseURL == "" {
 		baseURL = constant.GetChannelBaseURL(channelModel.Type)
 	}
+	meta := &relaycommon.ChannelMeta{
+		ChannelType:     channelModel.Type,
+		ChannelId:       channelModel.Id,
+		ChannelBaseUrl:  baseURL,
+		ApiKey:          pluginKey,
+		ChannelSetting:  channelModel.GetSetting(),
+		HeadersOverride: channelModel.GetHeaderOverride(),
+	}
+	if selected != nil {
+		meta.CredentialPoolID = selected.PoolID
+		meta.CredentialSlotID = selected.SlotID
+		meta.CredentialVersionID = selected.VersionID
+		meta.CredentialAccountRef = selected.AccountRef
+	}
 	adaptor.Init(&relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelType:     channelModel.Type,
-			ChannelId:       channelModel.Id,
-			ChannelBaseUrl:  baseURL,
-			ApiKey:          pluginKey,
-			ChannelSetting:  channelModel.GetSetting(),
-			HeadersOverride: channelModel.GetHeaderOverride(),
-		},
+		ChannelMeta: meta,
 	})
 	return adaptor, nil
 }

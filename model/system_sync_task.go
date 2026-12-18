@@ -20,6 +20,7 @@ const (
 	SyncTopicOAuthProviders    = "oauth_providers"
 	SyncTopicModels            = "models"
 	SyncTopicSubscriptionPlans = "subscription_plans"
+	SyncTopicCredentialPools   = "credential_pools"
 )
 
 // syncTaskTypePrefix starts the type of every sync task; the topic follows.
@@ -48,6 +49,11 @@ func BumpSyncTopic(topic string) {
 	if err := addSyncTask(DB, topic); err != nil {
 		common.SysError(common.LogText("failed to bump sync topic %s: %v", topic, err))
 	}
+}
+
+// BumpSyncTopicTx adds a sync task on tx inside the caller's write transaction.
+func BumpSyncTopicTx(tx *gorm.DB, topic string) error {
+	return bumpSyncTopic(tx, topic)
 }
 
 // bumpSyncTopic adds the sync task on tx, inside the transaction of a write:

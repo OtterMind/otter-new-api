@@ -51,24 +51,26 @@ const (
 const TaskRefundLegacyCutoff int64 = 1771718400 // 2026-02-22 00:00:00 UTC
 
 type Task struct {
-	ID         int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
-	CreatedAt  int64                 `json:"created_at" gorm:"index"`
-	UpdatedAt  int64                 `json:"updated_at"`
-	TaskID     string                `json:"task_id" gorm:"type:varchar(191);index"` // 第三方id，不一定有/ song id\ Task id
-	Platform   constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // 平台
-	UserId     int                   `json:"user_id" gorm:"index"`
-	Group      string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
-	ChannelId  int                   `json:"channel_id" gorm:"index"`
-	Quota      int                   `json:"quota"`
-	Action     string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
-	Status     TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
-	FailReason string                `json:"fail_reason"`
-	SubmitTime int64                 `json:"submit_time" gorm:"index"`
-	StartTime  int64                 `json:"start_time" gorm:"index"`
-	FinishTime int64                 `json:"finish_time" gorm:"index"`
-	Progress   string                `json:"progress" gorm:"type:varchar(20);index"`
-	Properties Properties            `json:"properties" gorm:"type:json"`
-	Username   string                `json:"username,omitempty" gorm:"-"`
+	ID                  int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
+	CreatedAt           int64                 `json:"created_at" gorm:"index"`
+	UpdatedAt           int64                 `json:"updated_at"`
+	TaskID              string                `json:"task_id" gorm:"type:varchar(191);index"` // Public task identifier, distinct from the upstream identifier.
+	Platform            constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // Upstream platform.
+	UserId              int                   `json:"user_id" gorm:"index"`
+	Group               string                `json:"group" gorm:"type:varchar(50)"` // Billing adjustment group.
+	ChannelId           int                   `json:"channel_id" gorm:"index"`
+	CredentialVersionID int64                 `json:"-" gorm:"column:credential_version_id;index"`
+	OperationID         string                `json:"-" gorm:"column:operation_id;type:varchar(64);index"`
+	Quota               int                   `json:"quota"`
+	Action              string                `json:"action" gorm:"type:varchar(40);index"` // Task action, such as song or lyrics.
+	Status              TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // Current task status.
+	FailReason          string                `json:"fail_reason"`
+	SubmitTime          int64                 `json:"submit_time" gorm:"index"`
+	StartTime           int64                 `json:"start_time" gorm:"index"`
+	FinishTime          int64                 `json:"finish_time" gorm:"index"`
+	Progress            string                `json:"progress" gorm:"type:varchar(20);index"`
+	Properties          Properties            `json:"properties" gorm:"type:json"`
+	Username            string                `json:"username,omitempty" gorm:"-"`
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
@@ -140,6 +142,13 @@ type TaskPrivateData struct {
 	// CredentialAccount is the account of the plugin credential that
 	// submitted the task, which polls the task and fetches its content.
 	CredentialAccount string `json:"credential_account,omitempty"`
+	// CredentialPoolID / CredentialSlotID / CredentialAccountRef record safe
+	// non-secret provenance for pooled tasks. Plaintext keys are never stored.
+	CredentialPoolID     int64  `json:"credential_pool_id,omitempty"`
+	CredentialSlotID     int64  `json:"credential_slot_id,omitempty"`
+	CredentialAccountRef string `json:"credential_account_ref,omitempty"`
+	// ReconcileState marks tasks awaiting or under reconciliation / manual review.
+	ReconcileState string `json:"reconcile_state,omitempty"`
 	// RequestPlugins is set when a request plugin instance may report the
 	// task: the task reports once, at its final state.
 	RequestPlugins *TaskRequestPlugins `json:"request_plugins,omitempty"`
@@ -288,7 +297,10 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
-		!p.ResultDiscarded && p.RequestPlugins == nil {
+		!p.ResultDiscarded && p.CredentialAccount == "" &&
+		p.CredentialPoolID == 0 && p.CredentialSlotID == 0 &&
+		p.CredentialAccountRef == "" && p.ReconcileState == "" &&
+		p.RequestPlugins == nil {
 		return nil, nil
 	}
 	// 同 Properties.Value:string 避免 PG simple protocol 的 bytea 编码。
@@ -315,15 +327,22 @@ type SyncTaskQueryParams struct {
 func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) *Task {
 	properties := Properties{}
 	privateData := TaskPrivateData{}
+	var credentialVersionID int64
 	if relayInfo != nil && relayInfo.ChannelMeta != nil {
-		// A New API channel may rotate between several gateway tokens, so the
-		// task keeps the key that submitted it and polls with the same identity.
-		if relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeGemini ||
+		if relayInfo.ChannelMeta.CredentialVersionID > 0 {
+			credentialVersionID = relayInfo.ChannelMeta.CredentialVersionID
+			privateData.CredentialPoolID = relayInfo.ChannelMeta.CredentialPoolID
+			privateData.CredentialSlotID = relayInfo.ChannelMeta.CredentialSlotID
+			privateData.CredentialAccountRef = relayInfo.ChannelMeta.CredentialAccountRef
+			// Pooled tasks bind strictly by credential_version_id and must never persist plaintext keys.
+		} else if relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeGemini ||
 			relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeVertexAi ||
 			relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeNewAPI {
+			// A New API channel may rotate between several gateway tokens, so the
+			// task keeps the key that submitted it and polls with the same identity.
 			privateData.Key = relayInfo.ChannelMeta.ApiKey
 		}
-		if relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeTaskPlugin {
+		if relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeTaskPlugin && credentialVersionID == 0 {
 			if credential, ok := jsplugin.ParseCredential(relayInfo.ChannelMeta.ApiKey); ok {
 				privateData.CredentialAccount = credential.AccountID
 			}
@@ -344,17 +363,24 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 		taskID = GenerateTaskID()
 	}
 
+	var operationID string
+	if relayInfo.TaskRelayInfo != nil {
+		operationID = relayInfo.TaskRelayInfo.OperationID
+	}
+
 	t := &Task{
-		TaskID:      taskID,
-		UserId:      relayInfo.UserId,
-		Group:       relayInfo.UsingGroup,
-		SubmitTime:  time.Now().Unix(),
-		Status:      TaskStatusNotStart,
-		Progress:    "0%",
-		ChannelId:   relayInfo.ChannelId,
-		Platform:    platform,
-		Properties:  properties,
-		PrivateData: privateData,
+		TaskID:              taskID,
+		UserId:              relayInfo.UserId,
+		Group:               relayInfo.UsingGroup,
+		SubmitTime:          time.Now().Unix(),
+		Status:              TaskStatusNotStart,
+		Progress:            "0%",
+		ChannelId:           relayInfo.ChannelId,
+		CredentialVersionID: credentialVersionID,
+		OperationID:         operationID,
+		Platform:            platform,
+		Properties:          properties,
+		PrivateData:         privateData,
 	}
 	return t
 }

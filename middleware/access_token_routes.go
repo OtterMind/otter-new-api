@@ -330,6 +330,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/deployments/:id/extend":                  accessTokenScopeRule("deployment:write"),
 	"DELETE /api/deployments/:id":                       accessTokenScopeRule("deployment:write"),
 
+	// router/api-router.go: /api/credential-pools (root browser session only)
+	"GET /api/credential-pools":         accessTokenSessionRule,
+	"POST /api/credential-pools/action": accessTokenSessionRule,
+
 	// router/relay-router.go
 	"POST /pg/chat/completions": accessTokenSessionRule,
 }

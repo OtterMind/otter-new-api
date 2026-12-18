@@ -58,7 +58,11 @@ func recordBuiltinBalance(channel *model.Channel, result channelBalanceResult, e
 		if stored == nil {
 			return nil, nil
 		}
-		stored.Error = balanceErrorText(err, channel.Key)
+		redactKey := channel.Key
+		if isPooledChannel(channel) {
+			redactKey = ""
+		}
+		stored.Error = balanceErrorText(err, redactKey)
 		return stored, nil
 	})
 	if updateErr != nil {
@@ -87,19 +91,31 @@ func pluginReportsBalance(plugin *jsplugin.LoadedPlugin) bool {
 // one. enabledOnly skips the disabled keys of a multi-key channel. err is the
 // failure when every queried key failed.
 func updatePluginChannelBalance(channel *model.Channel, plugin *jsplugin.LoadedPlugin, enabledOnly bool) ([]pluginKeyBalance, *model.ChannelBalanceDetail, error) {
-	keys := []string{strings.TrimSpace(channel.Key)}
-	if channel.ChannelInfo.IsMultiKey {
-		keys = channel.GetKeys()
+	var keys []string
+	var selected *service.SelectedCredential
+	pooled := isPooledChannel(channel)
+	if pooled {
+		key, sel, err := service.ResolveChannelManagementCredential(channel, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		selected = sel
+		keys = []string{strings.TrimSpace(key)}
+	} else {
+		keys = []string{strings.TrimSpace(channel.Key)}
+		if channel.ChannelInfo.IsMultiKey {
+			keys = channel.GetKeys()
+		}
 	}
 	balances := make([]pluginKeyBalance, 0, len(keys))
 	for index, key := range keys {
-		if enabledOnly && channel.ChannelInfo.IsMultiKey {
+		if !pooled && enabledOnly && channel.ChannelInfo.IsMultiKey {
 			if status, ok := channel.ChannelInfo.MultiKeyStatusList[index]; ok && status != common.ChannelStatusEnabled {
 				continue
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), balanceQueryTimeout)
-		result, err := queryPluginKeyBalance(ctx, channel, plugin, index, key)
+		result, err := queryPluginKeyBalance(ctx, channel, plugin, index, key, selected)
 		cancel()
 		if err != nil {
 			err = fmt.Errorf("%s", balanceErrorText(err, key))
@@ -138,7 +154,13 @@ func updatePluginChannelBalance(channel *model.Channel, plugin *jsplugin.LoadedP
 
 // queryPluginKeyBalance queries the balance of one key line of a task plugin
 // channel through the channel's proxy, TLS setting and header overrides.
-func queryPluginKeyBalance(ctx context.Context, channel *model.Channel, plugin *jsplugin.LoadedPlugin, index int, key string) (jsplugin.BalanceResult, error) {
+func queryPluginKeyBalance(ctx context.Context, channel *model.Channel, plugin *jsplugin.LoadedPlugin, index int, key string, selected *service.SelectedCredential) (jsplugin.BalanceResult, error) {
+	isMultiKey := channel.ChannelInfo.IsMultiKey
+	multiKeyIndex := index
+	if isPooledChannel(channel) {
+		isMultiKey = false
+		multiKeyIndex = 0
+	}
 	info := &relaycommon.RelayInfo{
 		RelayFormat:    types.RelayFormatOpenAI,
 		RelayMode:      relayconstant.RelayModeUnknown,
@@ -146,8 +168,8 @@ func queryPluginKeyBalance(ctx context.Context, channel *model.Channel, plugin *
 		ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelType:          channel.Type,
 			ChannelId:            channel.Id,
-			ChannelIsMultiKey:    channel.ChannelInfo.IsMultiKey,
-			ChannelMultiKeyIndex: index,
+			ChannelIsMultiKey:    isMultiKey,
+			ChannelMultiKeyIndex: multiKeyIndex,
 			ChannelBaseUrl:       channel.GetBaseURL(),
 			ApiKey:               key,
 			ChannelSetting:       channel.GetSetting(),
@@ -159,7 +181,7 @@ func queryPluginKeyBalance(ctx context.Context, channel *model.Channel, plugin *
 			return applyFetchModelsHeaderOverrides(channel, apiKey, headers)
 		},
 		Send: func(request *http.Request) (*http.Response, error) {
-			return sendChannelRequest(channel, request)
+			return sendChannelRequestWithPolicy(channel, request, selected)
 		},
 	})
 }
@@ -195,12 +217,19 @@ func balanceErrorText(err error, key string) string {
 // balances and disables what has none left, when the channel's automatic
 // disabling is on: the channel, or a multi-key plugin channel's empty keys.
 func updateBalanceInRun(channel *model.Channel) {
+	pooled := isPooledChannel(channel)
+	if pooled && !common.CredentialPoolEnabled {
+		return
+	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		plugin, ok := service.PluginOfChannel(channel)
 		if !ok || !pluginReportsBalance(plugin) {
 			return
 		}
 		balances, _, _ := updatePluginChannelBalance(channel, plugin, true)
+		if pooled {
+			return
+		}
 		for _, balance := range balances {
 			if balance.err != nil || !emptyBalance(balance.result) {
 				continue
@@ -213,13 +242,13 @@ func updateBalanceInRun(channel *model.Channel) {
 		}
 		return
 	}
-	if channel.ChannelInfo.IsMultiKey {
+	if channel.ChannelInfo.IsMultiKey && !pooled {
 		return // built-in multi-key channels have no balance query
 	}
 	result, err := withBalanceTimeout(func() (channelBalanceResult, error) {
 		return updateChannelBalance(channel)
 	})
-	if err == nil && result.RawResponse == "" && emptyBalance(jsplugin.BalanceResult{Amount: &result.Balance}) {
+	if !pooled && err == nil && result.RawResponse == "" && emptyBalance(jsplugin.BalanceResult{Amount: &result.Balance}) {
 		service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), "Insufficient balance")
 	}
 }

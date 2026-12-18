@@ -1,6 +1,8 @@
 package service
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -8,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -30,6 +33,31 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	}
 	if GetChannelConstraints(c).SuppressesRetry() {
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
+	}
+	if common.GetContextKeyInt64(c, constant.ContextKeyCredentialPoolID) > 0 {
+		if !common.CredentialPoolEnabled {
+			return PolicyDecision{Action: "stop", Reason: "credential_pool_no_retry", Source: "credential_pool"}
+		}
+		if types.IsSkipRetryError(err) {
+			return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
+		}
+		if retryTimes <= 0 {
+			return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
+		}
+		code := err.StatusCode
+		if (code >= 200 && code < 300) ||
+			operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) ||
+			operation_setting.IsAlwaysSkipRetryStatusCode(code) {
+			return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
+		}
+		if !isPlainChatCompletionsRequest(c) {
+			return PolicyDecision{Action: "stop", Reason: "credential_pool_no_retry", Source: "credential_pool"}
+		}
+		attempts := len(c.GetStringSlice("use_channel"))
+		if ShouldAllowPooledSafeRetry(c, err, false, attempts) {
+			return PolicyDecision{Action: "retry", Reason: "credential_pool_safe_retry", Source: "credential_pool"}
+		}
+		return PolicyDecision{Action: "stop", Reason: "credential_pool_no_retry", Source: "credential_pool"}
 	}
 	if types.IsChannelError(err) {
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
@@ -60,13 +88,75 @@ func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTi
 	return DecideRelayRetry(c, openaiErr, retryTimes).Action == "retry"
 }
 
+// isPlainChatCompletionsRequest restricts pooled safe retry to plain HTTP POST
+// chat/completions requests before any response bytes or SSE stream headers
+// have been written. All other endpoints (images, videos, audio, responses,
+// messages, gemini, realtime, search/tools, task plugins, origin continuations)
+// return false and fail closed without replay.
+func isPlainChatCompletionsRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		return false
+	}
+	if c.Request.Method != http.MethodPost {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Request.Header.Get("Upgrade")), "websocket") {
+		return false
+	}
+	normalizedPath := common.NormalizeRelayPath(strings.TrimSpace(c.Request.URL.Path))
+	if normalizedPath != "/v1/chat/completions" {
+		return false
+	}
+	if relayMode := c.GetInt("relay_mode"); relayMode != relayconstant.RelayModeUnknown && relayMode != relayconstant.RelayModeChatCompletions {
+		return false
+	}
+	if strings.TrimSpace(common.GetContextKeyString(c, constant.ContextKeyTaskOperationID)) != "" ||
+		strings.TrimSpace(c.GetString("task_plugin_key")) != "" ||
+		strings.TrimSpace(c.GetString("expected_task_plugin_key")) != "" {
+		return false
+	}
+	if originTasks, ok := common.GetContextKeyType[[]*model.Task](c, constant.ContextKeyOriginTasks); ok && len(originTasks) > 0 {
+		return false
+	}
+	if c.Writer != nil {
+		if c.Writer.Written() || c.Writer.Size() > 0 {
+			return false
+		}
+		if strings.Contains(strings.ToLower(c.Writer.Header().Get("Content-Type")), "text/event-stream") {
+			return false
+		}
+	}
+	return true
+}
+
+func isPooledChannelID(channelID int) bool {
+	if channelID <= 0 || (!common.MemoryCacheEnabled && model.DB == nil) {
+		return false
+	}
+	ch, err := model.CacheGetChannel(channelID)
+	return err == nil && ch != nil && (ch.IsPooled() || ch.CredentialPoolID != nil)
+}
+
 func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
 	if err == nil {
 		return
 	}
 	upstreamURLs := common.UpstreamAddresses(c)
 	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
-	if ShouldDisableChannel(err) && channelError.AutoBan {
+	poolID := common.GetContextKeyInt64(c, constant.ContextKeyCredentialPoolID)
+	if common.CredentialPoolEnabled && poolID > 0 {
+		slotID := common.GetContextKeyInt64(c, constant.ContextKeyCredentialSlotID)
+		versionID := common.GetContextKeyInt64(c, constant.ContextKeyCredentialVersionID)
+		accountRef := common.GetContextKeyString(c, constant.ContextKeyCredentialAccountRef)
+		modelName := c.GetString("original_model")
+		origin, _ := CanonicalOrigin(common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl))
+		// Pooled channel failures update scoped credential health only and must never
+		// trigger legacy whole-channel auto-disable.
+		RecordPooledChannelError(c, channelError.ChannelId, poolID, slotID, versionID, accountRef, modelName, origin, err)
+	} else if poolID > 0 || isPooledChannelID(channelError.ChannelId) {
+		// Never trigger legacy whole-channel auto-disable for pooled channels,
+		// even when the credential pool feature flag is disabled.
+	} else if ShouldDisableChannel(err) && channelError.AutoBan {
 		reason := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
 		gopool.Go(func() {
 			DisableChannel(channelError, reason)

@@ -153,6 +153,11 @@ func GetClaudeAuthHeader(token string) http.Header {
 }
 
 func GetResponseBody(method, url string, channel *model.Channel, headers http.Header) ([]byte, error) {
+	if isPooledChannel(channel) {
+		if err := validatePooledChannelTargetRequest(channel, nil, url, headers); err != nil {
+			return nil, err
+		}
+	}
 	req, err := http.NewRequest(method, url, nil)
 	if err != nil {
 		return nil, err
@@ -165,8 +170,14 @@ func GetResponseBody(method, url string, channel *model.Channel, headers http.He
 	if err != nil {
 		return nil, err
 	}
+	if isPooledChannel(channel) {
+		client = noRedirectHTTPClient(client)
+	}
 	res, err := client.Do(req)
 	if err != nil {
+		if isPooledChannel(channel) {
+			return nil, sanitizeFetchModelsError(err, channel.Key)
+		}
 		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
@@ -538,7 +549,7 @@ func updateChannelNewAPIBalance(channel *model.Channel) (float64, error) {
 	return balance, nil
 }
 
-func fetchAdvancedCustomBalance(channel *model.Channel) (channelBalanceResult, error) {
+func fetchAdvancedCustomBalance(channel *model.Channel, selected *service.SelectedCredential) (channelBalanceResult, error) {
 	key := strings.TrimSpace(channel.Key)
 	info := &relaycommon.RelayInfo{
 		RelayFormat:    types.RelayFormatOpenAI,
@@ -558,6 +569,11 @@ func fetchAdvancedCustomBalance(channel *model.Channel) (channelBalanceResult, e
 	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
 		return channelBalanceResult{}, sanitizeFetchModelsError(err, key)
 	}
+	if isPooledChannel(channel) {
+		if err := validatePooledChannelTargetRequest(channel, selected, requestURL, headers); err != nil {
+			return channelBalanceResult{}, sanitizeFetchModelsError(err, key)
+		}
+	}
 
 	request, err := http.NewRequest(http.MethodGet, requestURL, nil)
 	if err != nil {
@@ -575,6 +591,9 @@ func fetchAdvancedCustomBalance(channel *model.Channel) (channelBalanceResult, e
 	client, err := service.GetHttpClientWithProxySettings(setting.Proxy, setting)
 	if err != nil {
 		return channelBalanceResult{}, sanitizeFetchModelsError(err, key)
+	}
+	if isPooledChannel(channel) {
+		client = noRedirectHTTPClient(client)
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -627,14 +646,36 @@ func fetchAdvancedCustomBalance(channel *model.Channel) (channelBalanceResult, e
 // updateChannelBalance queries a built-in channel type's balance and stores
 // its detail next to the USD balance the query writes.
 func updateChannelBalance(channel *model.Channel) (channelBalanceResult, error) {
+	if channel == nil {
+		return channelBalanceResult{}, errors.New("channel is nil")
+	}
+	queryChannel := channel
+	var resolvedSecret string
+	var selected *service.SelectedCredential
+	if isPooledChannel(channel) {
+		key, sel, keyErr := service.ResolveChannelManagementCredential(channel, "")
+		if keyErr != nil {
+			result := channelBalanceResult{}
+			result.Detail = recordBuiltinBalance(channel, result, keyErr)
+			return result, keyErr
+		}
+		resolvedSecret = key
+		selected = sel
+		cloned := *channel
+		cloned.Key = key
+		queryChannel = &cloned
+	}
 	var result channelBalanceResult
 	var err error
-	if channel.Type == constant.ChannelTypeAdvancedCustom {
-		result, err = fetchAdvancedCustomBalance(channel)
+	if queryChannel.Type == constant.ChannelTypeAdvancedCustom {
+		result, err = fetchAdvancedCustomBalance(queryChannel, selected)
 	} else {
 		var balance float64
-		balance, err = updateStandardChannelBalance(channel)
+		balance, err = updateStandardChannelBalance(queryChannel)
 		result = channelBalanceResult{Balance: balance}
+	}
+	if err != nil && resolvedSecret != "" {
+		err = fmt.Errorf("%s", service.ScrubSecretFromText(err.Error(), resolvedSecret))
 	}
 	result.Detail = recordBuiltinBalance(channel, result, err)
 	return result, err
@@ -718,6 +759,10 @@ func UpdateChannelBalance(c *gin.Context) {
 	channel, err := model.CacheGetChannel(id)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
 		return
 	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {

@@ -61,6 +61,10 @@ type ChannelMeta struct {
 	ChannelId            int
 	ChannelIsMultiKey    bool
 	ChannelMultiKeyIndex int
+	CredentialPoolID     int64
+	CredentialSlotID     int64
+	CredentialVersionID  int64
+	CredentialAccountRef string
 	ChannelBaseUrl       string
 	ApiType              int
 	ApiVersion           string
@@ -307,6 +311,10 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 		ChannelId:            common.GetContextKeyInt(c, constant.ContextKeyChannelId),
 		ChannelIsMultiKey:    common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey),
 		ChannelMultiKeyIndex: common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex),
+		CredentialPoolID:     common.GetContextKeyInt64(c, constant.ContextKeyCredentialPoolID),
+		CredentialSlotID:     common.GetContextKeyInt64(c, constant.ContextKeyCredentialSlotID),
+		CredentialVersionID:  common.GetContextKeyInt64(c, constant.ContextKeyCredentialVersionID),
+		CredentialAccountRef: common.GetContextKeyString(c, constant.ContextKeyCredentialAccountRef),
 		ChannelBaseUrl:       common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl),
 		ApiType:              apiType,
 		ApiVersion:           c.GetString("api_version"),
@@ -1049,6 +1057,9 @@ type TaskRelayInfo struct {
 	// PublicTaskID 是提交时预生成的 task_xxxx 格式公开 ID，
 	// 供 DoResponse 在返回给客户端时使用（避免暴露上游真实 ID）。
 	PublicTaskID string
+	// OperationID is the durable local operation identifier written before any
+	// outbound task submission attempt and shared by accounting events.
+	OperationID string
 
 	ConsumeQuota bool
 

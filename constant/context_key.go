@@ -39,6 +39,13 @@ const (
 	ContextKeyChannelIsMultiKey        ContextKey = "channel_is_multi_key"
 	ContextKeyChannelMultiKeyIndex     ContextKey = "channel_multi_key_index"
 	ContextKeyChannelKey               ContextKey = "channel_key"
+	ContextKeyCredentialPoolID         ContextKey = "credential_pool_id"
+	ContextKeyCredentialSlotID         ContextKey = "credential_slot_id"
+	ContextKeyCredentialVersionID      ContextKey = "credential_version_id"
+	ContextKeyCredentialAccountRef     ContextKey = "credential_account_ref"
+	ContextKeyTaskOperationID          ContextKey = "task_operation_id"
+	ContextKeyTaskIdempotencyKey       ContextKey = "task_idempotency_key"
+	ContextKeyTaskRequestDigest        ContextKey = "task_request_digest"
 	// ContextKeyProviderPlugin holds the jsplugin.PinnedPlugin whose relay
 	// routes serve this request on a task plugin channel.
 	ContextKeyProviderPlugin ContextKey = "provider_plugin"

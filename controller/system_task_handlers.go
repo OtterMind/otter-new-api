@@ -22,6 +22,8 @@ func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(modelUpdateHandler{})
 	service.RegisterSystemTaskHandler(midjourneyPollHandler{})
 	service.RegisterSystemTaskHandler(asyncTaskPollHandler{})
+	service.RegisterSystemTaskHandler(taskReconcileHandler{})
+	service.RegisterSystemTaskHandler(taskBillingReplayHandler{})
 	service.RegisterSystemTaskHandler(systemTaskCleanupHandler{})
 }
 
@@ -189,7 +191,7 @@ type asyncTaskPollHandler struct{}
 func (asyncTaskPollHandler) Type() string { return model.SystemTaskTypeAsyncTaskPoll }
 
 func (asyncTaskPollHandler) Enabled() bool {
-	return constant.UpdateTask && model.HasUnfinishedSyncTasks()
+	return constant.UpdateTask && model.HasUnfinishedPollableSyncTasks()
 }
 
 func (asyncTaskPollHandler) Interval() time.Duration { return 15 * time.Second }
@@ -198,6 +200,51 @@ func (asyncTaskPollHandler) NewPayload() any { return nil }
 
 func (asyncTaskPollHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
 	summary := service.RunTaskPollingOnce(ctx, service.NewSystemTaskProgressReporter(task, runnerID))
+	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
+}
+
+// taskReconcileHandler runs the independent reconciliation queue for
+// unknown-outcome async task submissions. Disabled by default until either
+// CREDENTIAL_POOL_ENABLED or CREDENTIAL_POOL_TASK_RELIABILITY_ENABLED is on.
+type taskReconcileHandler struct{}
+
+func (taskReconcileHandler) Type() string { return model.SystemTaskTypeTaskReconcile }
+
+func (taskReconcileHandler) Enabled() bool {
+	if !common.CredentialPoolEnabled && !common.CredentialPoolTaskReliabilityEnabled {
+		return false
+	}
+	return constant.UpdateTask && model.HasReconcilableTaskSubmissions(service.TaskSubmissionStaleOrphanSeconds)
+}
+
+func (taskReconcileHandler) Interval() time.Duration { return 30 * time.Second }
+
+func (taskReconcileHandler) NewPayload() any { return nil }
+
+func (taskReconcileHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	summary := service.RunTaskReconciliationOnce(ctx, service.NewSystemTaskProgressReporter(task, runnerID))
+	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
+}
+
+// taskBillingReplayHandler replays pending transactional final billing events
+// and any unrecorded post-commit consume/refund logs.
+type taskBillingReplayHandler struct{}
+
+func (taskBillingReplayHandler) Type() string { return model.SystemTaskTypeTaskBillingReplay }
+
+func (taskBillingReplayHandler) Enabled() bool {
+	if !common.CredentialPoolEnabled && !common.CredentialPoolTaskReliabilityEnabled {
+		return false
+	}
+	return model.HasPendingTaskBillingEvents()
+}
+
+func (taskBillingReplayHandler) Interval() time.Duration { return 30 * time.Second }
+
+func (taskBillingReplayHandler) NewPayload() any { return nil }
+
+func (taskBillingReplayHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	summary := service.RunTaskBillingReplayOnce(ctx, service.NewSystemTaskProgressReporter(task, runnerID))
 	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
 }
 

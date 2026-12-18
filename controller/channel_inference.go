@@ -70,6 +70,10 @@ func getInferenceChannelStatus(c *gin.Context, channelType int) {
 		common.ApiError(c, errors.New("Channel type does not match the status endpoint"))
 		return
 	}
+	if isPooledChannel(channel) && !common.CredentialPoolEnabled {
+		common.ApiErrorT(c, "Unsupported operation")
+		return
+	}
 	status, err := fetchInferenceStatus(c.Request.Context(), channel)
 	if err != nil {
 		common.ApiError(c, err)
@@ -89,7 +93,7 @@ func fetchInferenceStatus(ctx context.Context, channel *model.Channel) (*inferen
 	if err != nil || parsedURL.Host == "" || parsedURL.User != nil || parsedURL.RawQuery != "" || parsedURL.Fragment != "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
 		return nil, errors.New("Invalid inference server address")
 	}
-	key, _, keyErr := channel.GetNextEnabledKey()
+	key, selected, keyErr := service.ResolveChannelManagementCredential(channel, "")
 	if keyErr != nil {
 		return nil, errors.New("No enabled channel key")
 	}
@@ -97,6 +101,9 @@ func fetchInferenceStatus(ctx context.Context, channel *model.Channel) (*inferen
 	headers, err := buildFetchModelsHeaders(channel, key)
 	if err != nil {
 		return nil, errors.New("Invalid channel header override")
+	}
+	if err := validatePooledChannelTargetRequest(channel, selected, baseURL, headers); err != nil {
+		return nil, errors.New("Invalid inference server address")
 	}
 	if (key == "" || key == "EMPTY") && headers.Get("Authorization") == "Bearer "+key {
 		headers.Del("Authorization")

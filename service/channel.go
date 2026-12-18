@@ -35,6 +35,12 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 		common.SysLog(common.LogText("channel %q (#%d) has automatic disabling turned off, skipping", channelError.ChannelName, channelError.ChannelId))
 		return
 	}
+	if common.CredentialPoolEnabled {
+		if ch, err := model.CacheGetChannel(channelError.ChannelId); err == nil && ch != nil && ch.IsPooled() {
+			common.SysLog(common.LogText("channel %q (#%d) is bound to a credential pool; skipping legacy channel auto-disable", channelError.ChannelName, channelError.ChannelId))
+			return
+		}
+	}
 
 	success := model.UpdateChannelStatus(channelError.ChannelId, channelError.UsingKey, common.ChannelStatusAutoDisabled, reason)
 	if success {

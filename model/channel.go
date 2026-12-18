@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -60,11 +61,51 @@ type Channel struct {
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
 
+	// Unified upstream credential pool binding (optional; nil means direct channel).
+	CredentialPoolID *int64 `json:"credential_pool_id,omitempty" gorm:"column:pool_id;index"`
+	FixedSlotID      *int64 `json:"fixed_slot_id,omitempty" gorm:"column:fixed_slot_id;index"`
+	RoutingState     string `json:"routing_state,omitempty" gorm:"column:routing_state;type:varchar(32);default:''"`
+
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
 	// BalanceDetail is the last balance query in channel responses; see
 	// GetBalanceDetail.
 	BalanceDetail *ChannelBalanceDetail `json:"balance_detail,omitempty" gorm:"-"`
+}
+
+const (
+	ChannelRoutingStateActive         = "active"
+	ChannelRoutingStateLegacyReadOnly = "legacy_readonly"
+	ChannelRoutingStateDraining       = "draining"
+)
+
+// IsPooled reports whether the channel is bound to a shared upstream credential pool.
+func (channel *Channel) IsPooled() bool {
+	return channel != nil && channel.CredentialPoolID != nil && *channel.CredentialPoolID > 0
+}
+
+// IsEligibleForNewRequests reports whether the channel may accept new traffic.
+// Legacy read-only and draining channels stay excluded from new-request routing
+// while still serving authenticated task lookups and origin-task continuations.
+func (channel *Channel) IsEligibleForNewRequests() bool {
+	if channel == nil || channel.Status != common.ChannelStatusEnabled {
+		return false
+	}
+	return channel.RoutingState == "" || channel.RoutingState == ChannelRoutingStateActive
+}
+
+// AllowsOriginTaskContinuation reports whether an authenticated origin-task
+// dependency (poll, artifact download, remix/continuation) may resolve this channel.
+func (channel *Channel) AllowsOriginTaskContinuation() bool {
+	if channel == nil || channel.Status != common.ChannelStatusEnabled {
+		return false
+	}
+	switch channel.RoutingState {
+	case "", ChannelRoutingStateActive, ChannelRoutingStateLegacyReadOnly, ChannelRoutingStateDraining:
+		return true
+	default:
+		return false
+	}
 }
 
 const ChannelStatusReasonAllKeysDisabled = "All keys are disabled"
@@ -217,6 +258,12 @@ func (channel *Channel) GetKeys() []string {
 }
 
 func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
+	if channel == nil {
+		return "", 0, types.NewError(errors.New("channel is nil"), types.ErrorCodeChannelNoAvailableKey, types.ErrOptionWithSkipRetry())
+	}
+	if channel.IsPooled() || channel.CredentialPoolID != nil {
+		return "", 0, types.NewErrorWithStatusCode(errors.New("upstream credential unavailable"), types.ErrorCodeChannelNoAvailableKey, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	}
 	// If not in multi-key mode, return the original key string directly.
 	if !channel.ChannelInfo.IsMultiKey {
 		return channel.Key, 0, nil
@@ -616,12 +663,12 @@ func (channel *Channel) Insert() error {
 	return err
 }
 
-// Update writes an edited channel, all but its key: a key changes only through
-// UpdateChannelLocked, so an edit never writes back a key a refresh replaced
-// after the edit read it.
+// Update writes an edited channel, all but its key and pool bindings: a key
+// changes only through UpdateChannelLocked, and pool bindings change only
+// through operator credential-pool commands.
 func (channel *Channel) Update() error {
 	// If this is a multi-key channel, recalculate MultiKeySize based on the stored key list to avoid inconsistency after editing keys
-	if channel.ChannelInfo.IsMultiKey {
+	if channel.ChannelInfo.IsMultiKey && !channel.IsPooled() && channel.CredentialPoolID == nil {
 		var keyStr string
 		if existing, err := GetChannelById(channel.Id, true); err == nil {
 			keyStr = existing.Key
@@ -654,7 +701,7 @@ func (channel *Channel) Update() error {
 		}
 	}
 	var err error
-	err = DB.Model(channel).Omit("key").Updates(channel).Error
+	err = DB.Model(channel).Omit("key", "pool_id", "fixed_slot_id", "routing_state").Updates(channel).Error
 	if err != nil {
 		return err
 	}

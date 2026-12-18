@@ -332,3 +332,41 @@ it('keeps invitation codes independent of the redemption toggle on upgrade', () 
       .invite_code
   ).toBe(false)
 })
+
+describe('credential pools sidebar entry', () => {
+  it('places Credential pools next to Channels for root users only', () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(['status'], { SidebarModulesAdmin: '' })
+
+    function Wrapper(props: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={client}>
+          {props.children}
+        </QueryClientProvider>
+      )
+    }
+
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'root',
+      role: ROLE.SUPER_ADMIN,
+    })
+    const { result: rootSidebar } = renderHook(
+      () => useSidebarConfig(useSidebarData().navGroups),
+      { wrapper: Wrapper }
+    )
+    const adminItems =
+      rootSidebar.current.find((group) => group.id === 'admin')?.items ?? []
+    const channelsIndex = adminItems.findIndex(
+      (item) => item.url === '/channels'
+    )
+    expect(channelsIndex).toBeGreaterThanOrEqual(0)
+    expect(adminItems[channelsIndex + 1]).toMatchObject({
+      title: 'Credential pools',
+      url: '/credential-pools',
+      requiredRole: ROLE.SUPER_ADMIN,
+    })
+  })
+})

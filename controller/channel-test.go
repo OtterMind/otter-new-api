@@ -220,6 +220,14 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			newAPIError: newAPIError,
 		}
 	}
+	if isPooledChannel(channel) && hasPooledDestinationOverride(channel) {
+		originErr := types.NewErrorWithStatusCode(service.ErrCredentialPoolOriginDenied, types.ErrorCodeChannelNoAvailableKey, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+		return testResult{
+			context:     c,
+			localErr:    originErr,
+			newAPIError: originErr,
+		}
+	}
 
 	// Determine relay format based on endpoint type or request path
 	var relayFormat types.RelayFormat
@@ -924,10 +932,14 @@ func TestChannel(c *gin.Context) {
 		requestCtx = c.Request.Context()
 	}
 	result := testChannel(requestCtx, channel, testUserID, testModel, endpointType, isStream)
+	resolvedKey := ""
+	if isPooledChannel(channel) && result.context != nil {
+		resolvedKey = common.GetContextKeyString(result.context, constant.ContextKeyChannelKey)
+	}
 	if result.localErr != nil {
 		resp := gin.H{
 			"success": false,
-			"message": common.PublicError(result.localErr).Error(),
+			"message": service.ScrubSecretFromText(common.PublicError(result.localErr).Error(), resolvedKey),
 			"time":    0.0,
 		}
 		if result.newAPIError != nil {
@@ -943,7 +955,7 @@ func TestChannel(c *gin.Context) {
 	if result.newAPIError != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success":    false,
-			"message":    common.PublicError(result.newAPIError).Error(),
+			"message":    service.ScrubSecretFromText(common.PublicError(result.newAPIError).Error(), resolvedKey),
 			"time":       consumedTime,
 			"error_code": result.newAPIError.GetErrorCode(),
 		})
@@ -1003,12 +1015,17 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 		summary.Failed++
 	}
 
+	pooled := isPooledChannel(channel)
 	if allowDisable && isChannelEnabled && shouldBanChannel && channel.GetAutoBan() {
-		processChannelError(result.context, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, nil)
-		summary.Disabled++
+		if !pooled || common.CredentialPoolEnabled {
+			processChannelError(result.context, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, nil)
+		}
+		if !pooled {
+			summary.Disabled++
+		}
 	}
 
-	if result.localErr == nil && !isChannelEnabled && service.ShouldEnableChannel(newAPIError, channel.Status) {
+	if result.localErr == nil && !isChannelEnabled && !pooled && service.ShouldEnableChannel(newAPIError, channel.Status) {
 		service.EnableChannel(channel.Id, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.Name)
 		summary.Enabled++
 	}

@@ -143,7 +143,33 @@ func InitEnv() {
 	SearchRateLimitEnable = GetEnvOrDefaultBool("SEARCH_RATE_LIMIT_ENABLE", true)
 	SearchRateLimitNum = GetEnvOrDefault("SEARCH_RATE_LIMIT", 10)
 	SearchRateLimitDuration = int64(GetEnvOrDefault("SEARCH_RATE_LIMIT_DURATION", 60))
+
+	initCredentialPoolEnv()
 	initConstantEnv()
+}
+
+func initCredentialPoolEnv() {
+	CredentialPoolEnabled = GetEnvOrDefaultBool("CREDENTIAL_POOL_ENABLED", false)
+	CredentialPoolTaskReliabilityEnabled = GetEnvOrDefaultBool("CREDENTIAL_POOL_TASK_RELIABILITY_ENABLED", false)
+	CredentialPoolHealthEnforce = GetEnvOrDefaultBool("CREDENTIAL_POOL_HEALTH_ENFORCE", false)
+	CredentialPoolSafeRetryEnabled = GetEnvOrDefaultBool("CREDENTIAL_POOL_SAFE_RETRY_ENABLED", false)
+	CredentialPoolSecretDir = strings.TrimSpace(os.Getenv("CREDENTIAL_POOL_SECRET_DIR"))
+	CredentialPoolAllowEnvRefs = GetEnvOrDefaultBool("CREDENTIAL_POOL_ALLOW_ENV_REFS", false)
+	if prefix := strings.TrimSpace(os.Getenv("CREDENTIAL_POOL_ALLOWED_ENV_PREFIX")); prefix != "" {
+		CredentialPoolAllowedEnvPrefix = prefix
+	}
+	if stale := GetEnvOrDefault("CREDENTIAL_POOL_STALE_SNAPSHOT_SECONDS", 120); stale > 0 {
+		CredentialPoolStaleSnapshotSeconds = stale
+	}
+	if threshold := GetEnvOrDefault("CREDENTIAL_POOL_RECONCILE_ALERT_THRESHOLD", 3); threshold > 0 {
+		CredentialPoolReconcileAlertThreshold = threshold
+	}
+	if manualMin := GetEnvOrDefault("CREDENTIAL_POOL_RECONCILE_MANUAL_MINUTES", 15); manualMin > 0 {
+		CredentialPoolReconcileManualMinutes = manualMin
+	}
+	if freezeMin := GetEnvOrDefault("CREDENTIAL_POOL_RECONCILE_FREEZE_MINUTES", 4320); freezeMin > 0 {
+		CredentialPoolReconcileFreezeMinutes = freezeMin
+	}
 }
 
 func initUserSessionSettings() {

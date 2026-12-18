@@ -138,6 +138,14 @@ Inside `relaykit/`, use `kitutil.*` from `relaykit/relayconvert/kitutil/json.go`
 
 Tasks that touch none of these (for example unrelated frontend work, authentication, database migrations, or protocol conversion that leaves usage untouched) do not need to read it.
 
+**北京站模型计价（强制）**
+
+仅适用于北京站接入模型和调整站点价格。国际站独立计价，项目通用内置价格仍按 `.agents/rules/billing.md` 使用美元。
+
+- 北京站统一按人民币（CNY）计价。展示汇率 `USDExchangeRate` 和充值单价 `Price` 均保持 `1`。
+- 先确认上游报价的币种和计费单位。人民币报价直接录入，禁止除以 `6.7`。美元报价仅在生成北京站价格时乘以 `6.7` 一次。例如每百万 Token 报价 8 元就录入 8，报价 8 美元就录入 53.6 元。
+- 对输入、输出、缓存及各档位的单价分别换算，保留原计费单位、分档条件和用户、分组折扣。核对模型广场的人民币标价和折后结算金额，避免重复换算或重复打折。
+
 **Backend test quality:** Backend tests must protect real behavior, API contracts, billing/accounting invariants, data compatibility, or regression paths.
 
 - **Do not scatter tests for a small change:** For a focused feature or fix, extend an existing suitable test file first. If a new test file is necessary, add at most one and consolidate the key regression cases there. MUST NOT create separate test files for the same small feature across `controller/`, `service/`, `setting/`, or other layers merely because its call chain crosses those layers. Do not repeat fixtures and assertions at each layer. Keep the cases compact and focused on observable behavior; the number of production files touched is not a reason to add more test files.

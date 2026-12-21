@@ -593,7 +593,16 @@ func TestEngineInterruptsLongRunningHook(t *testing.T) {
 	assert.Equal(t, int64(1), value, "an interrupted runtime must be discarded")
 }
 
+func useTestHookMemoryLimit(t *testing.T) {
+	t.Helper()
+	// Reach the memory limit before the hook deadline even under the race detector.
+	host := *hostConfig()
+	host.MemoryLimit = func() int64 { return 16 << 20 }
+	configureTestHost(t, host)
+}
+
 func TestEngineMemoryLimitIsPerHookCall(t *testing.T) {
+	useTestHookMemoryLimit(t)
 	engine, err := Compile(`let calls = 0;
 export function run(mib) {
   calls++;

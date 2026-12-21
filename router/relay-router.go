@@ -61,6 +61,10 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 	}
 
+	router.GET(relay.BailianSpeechPath, middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(),
+		middleware.TokenAuth(), middleware.ModelRequestRateLimit(), relay.PinBailianSpeech,
+		middleware.Distribute(), controller.RelayTask)
+
 	playgroundRouter := router.Group("/pg")
 	playgroundRouter.Use(middleware.RouteTag("relay"))
 	playgroundRouter.Use(middleware.SystemPerformanceCheck())

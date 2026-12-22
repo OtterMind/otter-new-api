@@ -16,6 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -25,6 +32,7 @@ import {
   PricingToolbar,
   type PricingToolbarProps,
 } from '../components/pricing-toolbar'
+import { useFilters } from '../hooks/use-filters'
 import { filterByQuotaType } from '../lib/filters'
 import type { PricingModel } from '../types'
 
@@ -39,7 +47,6 @@ function toolbarProps(): PricingToolbarProps {
     quotaTypeFilter: 'all',
     endpointTypeFilter: 'all',
     vendorFilter: 'all',
-    groupFilter: 'all',
     tagFilter: 'all',
     onSortChange: vi.fn(),
     onTokenUnitChange: vi.fn(),
@@ -48,11 +55,8 @@ function toolbarProps(): PricingToolbarProps {
     onQuotaTypeChange: vi.fn(),
     onEndpointTypeChange: vi.fn(),
     onVendorChange: vi.fn(),
-    onGroupChange: vi.fn(),
     onTagChange: vi.fn(),
     vendors: [],
-    groups: ['default', 'premium'],
-    groupRatios: { default: 1, premium: 3 },
     tags: [],
     models: [],
     hasActiveFilters: false,
@@ -384,7 +388,54 @@ describe('pricing controls', () => {
     expect(props.onSortChange).toHaveBeenCalledWith('requests')
   })
 
-  it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {
+  it('ignores a legacy group parameter while keeping other catalog filters active', async () => {
+    const model = {
+      id: 1,
+      model_name: 'included',
+      vendor_name: 'A',
+      quota_type: 0,
+      model_ratio: 1,
+      completion_ratio: 1,
+      enable_groups: ['default'],
+    }
+    const models = [
+      model,
+      { ...model, id: 2, model_name: 'excluded', vendor_name: 'B' },
+    ]
+    function Catalog() {
+      const filters = useFilters(models)
+      return (
+        <output>
+          {filters.activeFilterCount} /{' '}
+          {filters.filteredModels.map((item) => item.model_name).join(',')}
+        </output>
+      )
+    }
+    const root = createRootRoute()
+    const pricing = createRoute({
+      getParentRoute: () => root,
+      path: 'pricing/',
+      component: Catalog,
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([pricing]),
+      history: createMemoryHistory({
+        initialEntries: ['/pricing/?group=premium&vendor=A'],
+      }),
+    })
+    await router.load()
+    render(<RouterProvider router={router} />)
+    expect(await screen.findByText('1 / included')).toBeInTheDocument()
+  })
+
+  it('omits group selection from the desktop sidebar', () => {
+    render(<PricingSidebar {...toolbarProps()} />)
+    expect(screen.queryByText('Groups')).not.toBeInTheDocument()
+    expect(screen.queryByText('All Groups')).not.toBeInTheDocument()
+    expect(screen.getByText('Pricing Type')).toBeVisible()
+  })
+
+  it('opens mobile filters without groups, selects a pricing type, and restores focus on close', async () => {
     const props = toolbarProps()
     const user = userEvent.setup()
     const { rerender } = render(<PricingToolbar {...props} />)
@@ -392,18 +443,22 @@ describe('pricing controls', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Filter' })
     expect(dialog).toHaveAttribute('data-side', 'left')
     expect(within(dialog).getByRole('button', { name: 'Reset' })).toBeDisabled()
-    await user.click(within(dialog).getByRole('button', { name: /premium/ }))
-    expect(props.onGroupChange).toHaveBeenCalledWith('premium')
+    expect(within(dialog).queryByText('Groups')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('All Groups')).not.toBeInTheDocument()
+    await user.click(
+      within(dialog).getByRole('button', { name: /Token-based/ })
+    )
+    expect(props.onQuotaTypeChange).toHaveBeenCalledWith('token')
     rerender(
       <PricingToolbar
         {...props}
-        groupFilter='premium'
+        quotaTypeFilter='token'
         hasActiveFilters
         activeFilterCount={1}
       />
     )
     expect(
-      within(dialog).getByRole('button', { name: /premium/ })
+      within(dialog).getByRole('button', { name: /Token-based/ })
     ).toHaveAttribute('aria-pressed', 'true')
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     expect(props.onClearFilters).toHaveBeenCalledOnce()

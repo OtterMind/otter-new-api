@@ -16,8 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { ApiKey } from '../../types'
 
@@ -49,29 +58,33 @@ const originalGet = apiClient.get
 const originalPost = apiClient.post
 let renderedDrawer: RenderedDrawer | null = null
 
-function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
+function installApiFixtures(
+  createdPayloads: Array<Record<string, unknown>>,
+  role: number = ROLE.SUPER_ADMIN
+) {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'owner', role, group: 'default' })
   apiClient.get = async (url) => {
     switch (url) {
       case '/api/status':
         return { data: { data: { default_use_auto_group: true } } }
       case '/api/user/models':
         return { data: { success: true, data: [] } }
-      case '/api/user/self/groups':
-        return {
-          data: {
-            success: true,
-            data: {
-              auto: { desc: 'Automatic routing', ratio: 'auto' },
-              default: { desc: 'Standard access', ratio: 1 },
-              vip: { desc: 'Priority access', ratio: 2 },
-            },
-          },
-        }
       case '/api/token/auto-groups':
         return {
           data: {
             success: true,
-            data: { groups: ['vip', 'default'], max_count: 3 },
+            data: {
+              groups: ['vip', 'default'],
+              max_count: 3,
+              selectable_groups: {
+                auto: { desc: 'Automatic routing', ratio: 'auto' },
+                default: { desc: 'Standard access', ratio: 1 },
+                vip: { desc: 'Priority access', ratio: 2 },
+                private: { desc: 'Restricted', ratio: 3, disabled: true },
+              },
+            },
           },
         }
       default:
@@ -113,24 +126,22 @@ async function renderCreateDrawer(): Promise<void> {
     },
     { updatedAt: freshAt }
   )
-  queryClient.setQueryData(
-    ['token-auto-groups'],
-    {
-      success: true,
-      data: { groups: ['vip', 'default'], max_count: 3 },
-    },
-    { updatedAt: freshAt }
-  )
   renderedDrawer = { queryClient }
 
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
   render(
-    <QueryClientProvider client={queryClient}>
-      <I18nextProvider i18n={i18n}>
-        <ApiKeysProvider>
-          <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
-        </ApiKeysProvider>
-      </I18nextProvider>
-    </QueryClientProvider>
+    <RouterContextProvider router={router}>
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <ApiKeysProvider>
+            <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
+          </ApiKeysProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    </RouterContextProvider>
   )
   await waitFor(
     () => {
@@ -196,6 +207,7 @@ function selectComboboxOption(
 }
 
 afterEach(() => {
+  useAuthStore.getState().auth.setUser(null)
   apiClient.get = originalGet
   apiClient.post = originalPost
   localStorage.clear()
@@ -205,7 +217,43 @@ afterEach(() => {
   }
 })
 
+test.each([ROLE.USER, ROLE.ADMIN])(
+  'role %i inherits the account group even with cached groups and Auto enabled',
+  async (role) => {
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads, role)
+    const get = vi.spyOn(apiClient, 'get')
+    await renderCreateDrawer()
+    expect(screen.queryByText('Group')).not.toBeInTheDocument()
+    expect(screen.queryByText('Auto group order')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cross-group retry')).not.toBeInTheDocument()
+    expect(get).not.toHaveBeenCalledWith('/api/token/auto-groups')
+    expect(get).not.toHaveBeenCalledWith('/api/user/self/groups')
+    changeInput(getControlByLabel('Name'), 'inherited')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toMatchObject({
+      group: '',
+      auto_groups: [],
+      cross_group_retry: false,
+    })
+  }
+)
+
 describe('API keys mutate drawer Auto group integration', () => {
+  test('super admins see all configured groups but cannot select restricted ones', async () => {
+    installApiFixtures([])
+    await renderCreateDrawer()
+    const trigger = getControlByLabel('Group')
+    fireEvent.click(trigger)
+    const restricted = await screen.findByRole('option', { name: /Restricted/ })
+    expect(restricted).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(restricted)
+    expect(trigger).toHaveTextContent('auto')
+    fireEvent.click(screen.getByRole('option', { name: /Priority access/ }))
+    expect(trigger).toHaveTextContent('vip')
+  })
+
   test('inherits the root Auto order and sends an empty override for every batch-created key', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads)
@@ -285,7 +333,7 @@ describe('API key expiry across editing sessions', () => {
   test.each(['close', 'save'] as const)(
     'keeps an uncached key non-expiring after %s of a key with an expiry',
     async (finish) => {
-      installApiFixtures([])
+      installApiFixtures([], ROLE.USER)
       const first: ApiKey = {
         id: 1,
         name: 'expiring',
@@ -297,9 +345,9 @@ describe('API key expiry across editing sessions', () => {
         expired_time: 2000000000,
         created_time: 1,
         accessed_time: 0,
-        group: 'default',
-        auto_groups: [],
-        cross_group_retry: false,
+        group: 'auto',
+        auto_groups: ['vip'],
+        cross_group_retry: true,
         model_limits_enabled: false,
         model_limits: '',
         allow_ips: '',
@@ -345,12 +393,17 @@ describe('API key expiry across editing sessions', () => {
       )
       await waitFor(() => expect(screen.getByLabelText('Time')).toBeEnabled())
 
+      expect(screen.queryByText('Group')).not.toBeInTheDocument()
+      expect(screen.queryByText('Auto group order')).not.toBeInTheDocument()
       if (finish === 'save') {
         fireEvent.click(findButton('Save changes', true))
         await waitFor(() => expect(put).toHaveBeenCalled())
         expect(put.mock.calls[0][1]).toMatchObject({
           id: 1,
           expired_time: 2000000000,
+          group: '',
+          auto_groups: [],
+          cross_group_retry: false,
         })
       } else {
         fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])

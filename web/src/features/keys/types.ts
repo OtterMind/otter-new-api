@@ -99,6 +99,10 @@ export interface ApiKeyFormData {
 }
 
 export interface TokenAutoGroupsConfig {
+  selectable_groups: Record<
+    string,
+    { desc: string; ratio: number | string; disabled?: boolean }
+  >
   groups: string[]
   max_count: number
 }

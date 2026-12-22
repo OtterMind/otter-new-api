@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -79,36 +80,53 @@ func buildMaskedTokenResponses(tokens []*model.Token) []*tokenResponse {
 	return maskedTokens
 }
 
-func getTokenRequestUserGroup(c *gin.Context) (string, error) {
-	if userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup); userGroup != "" {
-		return userGroup, nil
+func getTokenRequestUserGroup(c *gin.Context) string {
+	if group := common.GetContextKeyString(c, constant.ContextKeyUserGroup); group != "" {
+		return group
 	}
-	if userGroup := c.GetString("group"); userGroup != "" {
-		return userGroup, nil
-	}
-	return model.GetUserGroup(c.GetInt("id"), false)
+	return c.GetString("group")
 }
 
-func setTokenAutoGroups(c *gin.Context, token *model.Token, groups []string) bool {
-	if len(groups) == 0 {
-		if err := token.SetAutoGroups(nil); err != nil {
-			common.ApiError(c, err)
+// applyTokenRouting keeps legacy routes intact when a non-root owner edits
+// unrelated fields. Non-root keys inherit future account group changes.
+func applyTokenRouting(c *gin.Context, token *model.Token, request tokenRequest) bool {
+	group := request.Group
+	userGroup := getTokenRequestUserGroup(c)
+	if c.GetInt("role") != common.RoleRootUser {
+		unchanged := group == "" || group == token.Group
+		ownGroup := group == userGroup && group != "auto"
+		if len(request.AutoGroups.Groups) > 0 || (!unchanged && !ownGroup) {
+			common.ApiErrorT(c, "No permission to perform this action")
 			return false
 		}
-		return true
+		if unchanged {
+			return true
+		}
+		group = ""
+	} else if group != "" {
+		allowed := service.GroupInUserUsableGroups(userGroup, group)
+		if !allowed || (group != "auto" && !ratio_setting.ContainsGroupRatio(group)) {
+			common.ApiErrorT(c, "No permission to perform this action")
+			return false
+		}
 	}
 
+	token.Group = group
+	token.CrossGroupRetry = group == "auto" && request.CrossGroupRetry
+	if group != "auto" {
+		_ = token.SetAutoGroups(nil)
+		return true
+	}
+	if !request.AutoGroups.Set {
+		return true
+	}
+	groups := request.AutoGroups.Groups
 	maxCount := setting.GetMaxTokenAutoGroups()
 	if len(groups) > maxCount {
 		common.ApiErrorT(c, "A token can select at most {{max}} Auto groups", map[string]any{"max": maxCount})
 		return false
 	}
 
-	userGroup, err := getTokenRequestUserGroup(c)
-	if err != nil {
-		common.ApiError(c, err)
-		return false
-	}
 	seen := make(map[string]struct{}, len(groups))
 	for _, group := range groups {
 		if _, ok := seen[group]; ok {
@@ -176,14 +194,39 @@ func GetToken(c *gin.Context) {
 }
 
 func GetTokenAutoGroups(c *gin.Context) {
-	userGroup, err := getTokenRequestUserGroup(c)
-	if err != nil {
-		common.ApiError(c, err)
-		return
+	options := make(map[string]gin.H)
+	order := []string{}
+	userGroup := getTokenRequestUserGroup(c)
+	if c.GetInt("role") == common.RoleRootUser {
+		usable := service.GetUserUsableGroups(userGroup)
+		for group := range ratio_setting.GetGroupRatioCopy() {
+			if group == "" || group == "auto" {
+				continue
+			}
+			desc, allowed := usable[group]
+			if !allowed {
+				desc = setting.GetUsableGroupDescription(group)
+			}
+			options[group] = gin.H{
+				"ratio":    service.GetUserGroupRatio(userGroup, group),
+				"desc":     desc,
+				"disabled": !allowed,
+			}
+		}
+		if desc, ok := usable["auto"]; ok {
+			options["auto"] = gin.H{"ratio": "auto", "desc": desc}
+			order = service.GetUserAutoGroup(userGroup)
+		}
+	} else if userGroup != "" && userGroup != "auto" && ratio_setting.ContainsGroupRatio(userGroup) {
+		options[userGroup] = gin.H{
+			"ratio": service.GetUserGroupRatio(userGroup, userGroup),
+			"desc":  setting.GetUsableGroupDescription(userGroup),
+		}
 	}
 	common.ApiSuccess(c, gin.H{
-		"groups":    service.GetUserAutoGroup(userGroup),
-		"max_count": setting.GetMaxTokenAutoGroups(),
+		"groups":            order,
+		"selectable_groups": options,
+		"max_count":         setting.GetMaxTokenAutoGroups(),
 	})
 }
 
@@ -333,14 +376,6 @@ func AddToken(c *gin.Context) {
 		common.ApiErrorT(c, "Maximum number of tokens reached ({{max}})", map[string]any{"max": maxTokens})
 		return
 	}
-	if token.Group == "auto" {
-		if !setTokenAutoGroups(c, &token, request.AutoGroups.Groups) {
-			return
-		}
-	} else {
-		token.CrossGroupRetry = false
-		_ = token.SetAutoGroups(nil)
-	}
 	key, err := common.GenerateKey()
 	if err != nil {
 		common.ApiErrorT(c, "Failed to generate token")
@@ -359,9 +394,9 @@ func AddToken(c *gin.Context) {
 		ModelLimitsEnabled: token.ModelLimitsEnabled,
 		ModelLimits:        token.ModelLimits,
 		AllowIps:           token.AllowIps,
-		Group:              token.Group,
-		CrossGroupRetry:    token.CrossGroupRetry,
-		AutoGroups:         token.AutoGroups,
+	}
+	if !applyTokenRouting(c, &cleanToken, request) {
+		return
 	}
 	cleanToken.AllowUserQuotaQuery = request.AllowUserQuotaQuery == nil || *request.AllowUserQuotaQuery
 	err = cleanToken.Insert()
@@ -459,15 +494,8 @@ func UpdateToken(c *gin.Context) {
 		if request.AllowUserQuotaQuery != nil {
 			cleanToken.AllowUserQuotaQuery = *request.AllowUserQuotaQuery
 		}
-		cleanToken.Group = token.Group
-		cleanToken.CrossGroupRetry = token.CrossGroupRetry
-		if token.Group != "auto" {
-			cleanToken.CrossGroupRetry = false
-			_ = cleanToken.SetAutoGroups(nil)
-		} else if request.AutoGroups.Set {
-			if !setTokenAutoGroups(c, cleanToken, request.AutoGroups.Groups) {
-				return
-			}
+		if !applyTokenRouting(c, cleanToken, request) {
+			return
 		}
 	}
 	err = cleanToken.Update()

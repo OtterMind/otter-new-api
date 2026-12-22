@@ -61,7 +61,7 @@ export async function getApiKey(id: number): Promise<ApiResponse<ApiKey>> {
   return res.data
 }
 
-// Get the current user's global Auto order and the per-token selection limit.
+// Group options and Auto order are scoped to the authenticated key owner.
 export async function getTokenAutoGroups(): Promise<
   ApiResponse<TokenAutoGroupsConfig>
 > {

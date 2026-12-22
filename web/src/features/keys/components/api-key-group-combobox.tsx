@@ -47,6 +47,7 @@ export type ApiKeyGroupOption = {
   value: string
   label: string
   desc?: string
+  disabled?: boolean
   ratio?: number | string
 }
 
@@ -164,6 +165,7 @@ export function ApiKeyGroupCombobox({
                   <CommandItem
                     key={option.value}
                     value={option.value}
+                    disabled={option.disabled}
                     data-auto-group-effect={isAutoOption ? 'option' : undefined}
                     onSelect={() => handleSelect(option.value)}
                     className={cn(

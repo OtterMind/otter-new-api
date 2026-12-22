@@ -24,7 +24,7 @@ func configureTokenAutoGroupsTest(t *testing.T, maxCount string, autoGroups stri
 	originalRatios := ratio_setting.GroupRatio2JSONString()
 	require.NoError(t, setting.UpdateMaxTokenAutoGroups(maxCount))
 	require.NoError(t, setting.UpdateAutoGroupsByJsonString(autoGroups))
-	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP"}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP","auto":"Auto"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1}`))
 	t.Cleanup(func() {
 		require.NoError(t, setting.UpdateMaxTokenAutoGroups(stringInt(originalMax)))
@@ -67,6 +67,7 @@ func baseAutoTokenRequest(name string) map[string]any {
 func newTokenAutoGroupsAuthenticatedContext(t *testing.T, method string, target string, body any, userID int) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()
 	ctx, recorder := newAuthenticatedContext(t, method, target, body, userID)
+	ctx.Set("role", common.RoleRootUser)
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 	return ctx, recorder
 }
@@ -231,4 +232,99 @@ func TestGetTokenAutoGroupsReturnsFullFilteredGlobalOrderAndLimit(t *testing.T) 
 	require.NoError(t, common.Unmarshal(response.Data, &data))
 	assert.Equal(t, []string{"vip", "default"}, data.Groups)
 	assert.Equal(t, 1, data.MaxCount)
+}
+
+func TestTokenGroupSelectionRequiresRoot(t *testing.T) {
+	configureTokenAutoGroupsTest(t, "5", `["default","vip"]`)
+	user := setupTokenAutoGroupsControllerTest(t)
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":2,"private":3}`))
+	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
+		t.Run(fmt.Sprintf("role_%d", role), func(t *testing.T) {
+			ctx, rec := newAuthenticatedContext(t, http.MethodGet, "/api/token/auto-groups", nil, user.Id)
+			ctx.Set("role", role)
+			ctx.Set("group", user.Group)
+			GetTokenAutoGroups(ctx)
+			response := decodeAPIResponse(t, rec)
+			require.True(t, response.Success)
+			var data struct {
+				Groups  []string `json:"groups"`
+				Options map[string]struct {
+					Disabled bool `json:"disabled"`
+				} `json:"selectable_groups"`
+			}
+			require.NoError(t, common.Unmarshal(response.Data, &data))
+			if role == common.RoleRootUser {
+				assert.Equal(t, []string{"default", "vip"}, data.Groups)
+				assert.Len(t, data.Options, 4)
+				assert.True(t, data.Options["private"].Disabled)
+				assert.False(t, data.Options["vip"].Disabled)
+			} else {
+				assert.Empty(t, data.Groups)
+				assert.Len(t, data.Options, 1)
+				assert.Contains(t, data.Options, user.Group)
+			}
+
+			for _, group := range []string{"default", "vip", "auto", "private", "missing", ""} {
+				request := baseAutoTokenRequest(fmt.Sprintf("key-%d-%s", role, group))
+				request["group"] = group
+				request["role"] = common.RoleRootUser
+				request["cross_group_retry"] = group == "auto"
+				ctx, rec := newAuthenticatedContext(t, http.MethodPost, "/api/token/", request, user.Id)
+				ctx.Set("role", role)
+				ctx.Set("group", user.Group)
+				AddToken(ctx)
+				allowed := group == "" || group == user.Group || role == common.RoleRootUser && (group == "vip" || group == "auto")
+				assert.Equal(t, allowed, decodeAPIResponse(t, rec).Success, group)
+				var tokens []model.Token
+				require.NoError(t, model.DB.Where("name = ?", request["name"]).Find(&tokens).Error)
+				if allowed {
+					require.Len(t, tokens, 1)
+					if role == common.RoleRootUser {
+						assert.Equal(t, group, tokens[0].Group)
+					} else {
+						assert.Empty(t, tokens[0].Group)
+					}
+				} else {
+					assert.Empty(t, tokens)
+				}
+			}
+		})
+	}
+}
+
+func TestNonRootTokenEditPreservesRoutingAndRejectsGroupChanges(t *testing.T) {
+	configureTokenAutoGroupsTest(t, "5", `["default","vip"]`)
+	user := setupTokenAutoGroupsControllerTest(t)
+	token := seedToken(t, model.DB, user.Id, "legacy", "legacy-key")
+	token.Group = "auto"
+	token.CrossGroupRetry = true
+	require.NoError(t, token.SetAutoGroups([]string{"default"}))
+	require.NoError(t, model.DB.Save(token).Error)
+	for _, tc := range []struct {
+		group   string
+		groups  []string
+		allowed bool
+	}{
+		{"vip", nil, false},
+		{"auto", []string{"vip"}, false},
+		{"", []string{"vip"}, false},
+		{"", nil, true},
+	} {
+		body := map[string]any{"id": token.Id, "name": "edited", "group": tc.group, "auto_groups": tc.groups}
+		ctx, rec := newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, user.Id)
+		ctx.Set("role", common.RoleAdminUser)
+		ctx.Set("group", user.Group)
+		UpdateToken(ctx)
+		assert.Equal(t, tc.allowed, decodeAPIResponse(t, rec).Success)
+		var stored model.Token
+		require.NoError(t, model.DB.First(&stored, token.Id).Error)
+		assert.Equal(t, "auto", stored.Group)
+		assert.True(t, stored.CrossGroupRetry)
+		assert.JSONEq(t, `["default"]`, stored.AutoGroups)
+		if tc.allowed {
+			assert.Equal(t, "edited", stored.Name)
+		} else {
+			assert.Equal(t, "legacy", stored.Name)
+		}
+	}
 }

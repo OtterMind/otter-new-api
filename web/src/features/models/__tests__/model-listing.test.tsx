@@ -24,11 +24,7 @@ import {
   createMemoryHistory,
   RouterProvider,
 } from '@tanstack/react-router'
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
+import { flexRender } from '@tanstack/react-table'
 import {
   render,
   screen,
@@ -41,6 +37,7 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { useDataTable } from '@/components/data-table'
 import type {
   ModelPricingConfig,
   ModelPricingEntry,
@@ -96,10 +93,9 @@ function Page() {
 
 function CatalogPrice(props: { model: PricingModel }) {
   const columns = usePricingColumns({ tokenUnit: 'M' })
-  const table = useReactTable({
+  const { table } = useDataTable({
     data: [props.model],
     columns,
-    getCoreRowModel: getCoreRowModel(),
   })
   const cell = table
     .getRowModel()
@@ -133,6 +129,11 @@ async function renderList(
           success: true,
           data: { items, total: options.total ?? items.length },
         },
+      }
+    }
+    if (url === '/api/group/') {
+      return {
+        data: { success: true, data: ['auto', 'default', 'partner', 'staff'] },
       }
     }
     if (url === '/api/models/7') {
@@ -855,3 +856,82 @@ it.each([
     }
   }
 )
+
+it('replaces access in one batch for channel and metadata rows and retains the selection after an error', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Update failed' },
+    })
+    .mockResolvedValueOnce({ data: { success: true } })
+  await renderList()
+  const user = userEvent.setup()
+  for (const name of ['channel-only', 'catalog-only']) {
+    await user.click(screen.getByRole('checkbox', { name: `Select ${name}` }))
+  }
+  await user.click(
+    within(screen.getByRole('toolbar', { name: /Bulk actions/ })).getByRole(
+      'button',
+      { name: 'Model access' }
+    )
+  )
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Model access' })
+  )
+  const save = dialog.getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  await user.click(dialog.getByRole('radio', { name: 'Selected groups' }))
+  expect(save).toBeDisabled()
+  const input = dialog.getByRole('combobox', { name: 'Select groups' })
+  await waitFor(() => expect(input).toBeEnabled())
+  await user.click(input)
+  expect(screen.queryByRole('option', { name: 'auto' })).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('option', { name: 'partner' }))
+  await user.keyboard('{Escape}')
+  await user.click(save)
+  await waitFor(() => expect(save).toBeEnabled())
+  expect(put).toHaveBeenCalledWith('/api/models/visibility', {
+    models: ['catalog-only', 'channel-only'],
+    visibility: { mode: 'groups', groups: ['partner'] },
+  })
+  await user.click(save)
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Model access' })
+    ).not.toBeInTheDocument()
+  )
+  expect(
+    screen.getByRole('checkbox', { name: 'Select channel-only' })
+  ).not.toBeChecked()
+})
+
+it('shows the current group policy and lets an administrator block one model', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  await renderList([
+    {
+      ...channel,
+      square_state: 'visible',
+      visibility: { mode: 'groups', groups: ['partner'] },
+    },
+  ])
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Open menu' }))
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Model access' })
+  )
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Model access' })
+  )
+  expect(dialog.getByRole('radio', { name: 'Selected groups' })).toBeChecked()
+  expect(await dialog.findByText('partner')).toBeVisible()
+  await user.click(dialog.getByRole('radio', { name: 'Access blocked' }))
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/models/visibility', {
+      models: ['channel-only'],
+      visibility: { mode: 'hidden' },
+    })
+  )
+})

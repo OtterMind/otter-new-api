@@ -33,6 +33,7 @@ import { useCanEditModelPricing } from '@/features/model-pricing/api'
 import { handleToggleModelStatus, isModelEnabled } from '../lib'
 import type { Model } from '../types'
 import { ModelDeleteDialog } from './dialogs/model-delete-dialog'
+import { ModelVisibilityDialog } from './dialogs/model-visibility-dialog'
 import { useModels } from './models-provider'
 
 interface DataTableRowActionsProps {
@@ -47,6 +48,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const queryClient = useQueryClient()
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
+  const [visibilityOpen, setVisibilityOpen] = useState(false)
   const isEnabled = isModelEnabled(model)
 
   const handleEdit = () => {
@@ -88,29 +90,44 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         </Button>
       )}
 
-      {model.id > 0 && (
+      {(model.id > 0 || model.name_rule === 0) && (
         <DataTableRowActionMenu ariaLabel={t('Open menu')}>
-          <DropdownMenuItem onClick={handleToggleStatus}>
-            {toggleLabel}
-            <DropdownMenuShortcut>
-              {isEnabled ? <EyeOff size={16} /> : <Eye size={16} />}
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={(e) => {
-              e.preventDefault()
-              setDeleteConfirmOpen(true)
-            }}
-            className='text-destructive focus:text-destructive'
-          >
-            {t('Delete')}
-            <DropdownMenuShortcut>
-              <Trash2 size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+          {model.name_rule === 0 && (
+            <DropdownMenuItem onClick={() => setVisibilityOpen(true)}>
+              {t('Model access')}
+            </DropdownMenuItem>
+          )}
+          {model.id > 0 && (
+            <>
+              <DropdownMenuItem onClick={handleToggleStatus}>
+                {toggleLabel}
+                <DropdownMenuShortcut>
+                  {isEnabled ? <EyeOff size={16} /> : <Eye size={16} />}
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault()
+                  setDeleteConfirmOpen(true)
+                }}
+                className='text-destructive focus:text-destructive'
+              >
+                {t('Delete')}
+                <DropdownMenuShortcut>
+                  <Trash2 size={16} />
+                </DropdownMenuShortcut>
+              </DropdownMenuItem>
+            </>
+          )}
         </DataTableRowActionMenu>
       )}
 
+      {visibilityOpen && (
+        <ModelVisibilityDialog
+          models={[model]}
+          onClose={() => setVisibilityOpen(false)}
+        />
+      )}
       {deleteConfirmOpen && (
         <ModelDeleteDialog
           models={[model]}

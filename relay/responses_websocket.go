@@ -705,6 +705,9 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 			return types.NewErrorWithStatusCode(errors.New("the connection channel is no longer allowed for this group and model"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 		}
 	}
+	if !appmodel.CurrentModelVisibility().AllowsChannelModel(model, common.GetContextKeyString(c, appconstant.ContextKeyUserGroup), channel.GetModelMapping()) {
+		return types.NewErrorWithStatusCode(appmodel.ErrModelAccessDenied, types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	}
 	for key, value := range s.lockedContext {
 		c.Set(string(key), value)
 	}
@@ -1065,6 +1068,9 @@ func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPI
 // pinned to a channel: the check is stricter there on purpose, because a
 // persistent connection keeps serving the model after the pin was resolved.
 func checkResponsesWSModelAccess(c *gin.Context, modelName string) *types.NewAPIError {
+	if !appmodel.CurrentModelVisibility().Allows(modelName, common.GetContextKeyString(c, appconstant.ContextKeyUserGroup)) {
+		return types.NewErrorWithStatusCode(errors.New("model access denied"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	}
 	if !common.GetContextKeyBool(c, appconstant.ContextKeyTokenModelLimitEnabled) {
 		return nil
 	}

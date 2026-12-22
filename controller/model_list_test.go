@@ -11,9 +11,12 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -791,4 +794,186 @@ func TestSetupLoginDoesNotTouchPasswordWhenPasswordFieldOmitted(t *testing.T) {
 	var stored model.User
 	require.NoError(t, db.First(&stored, user.Id).Error)
 	assert.Equal(t, hashedPassword, stored.Password)
+}
+
+func TestModelVisibilityBatchAndAccess(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	withSelfUseModeEnabled(t)
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+	})
+	for _, d := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(d.kind, func(t *testing.T) {
+			if d.env != "" && os.Getenv(d.env) == "" {
+				t.Skip("set " + d.env)
+			}
+			db := modelManagementDB(t, d.kind, os.Getenv(d.env))
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.QuotaData{}, &model.GroupModelDiscountSet{}, &model.UserModelDiscount{}, &model.PerfMetric{}))
+			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"partner":0.8}`))
+			names := []string{"gpt-4o", "private-b"}
+			t.Cleanup(func() {
+				require.NoError(t, model.UpdateModelVisibility(names, model.ModelVisibility{Mode: "public"}))
+				model.InvalidatePricingCache()
+			})
+			require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "mixed", Type: constant.ChannelTypeOpenAI, Key: "test-channel", Status: common.ChannelStatusEnabled, Group: "default", Models: "gpt-4o,private-b,shared"}).Error)
+			require.NoError(t, db.Create(&[]model.Ability{
+				{Model: "gpt-4o", Group: "default", ChannelId: 1, Enabled: true},
+				{Model: "private-b", Group: "default", ChannelId: 1, Enabled: true},
+				{Model: "shared", Group: "default", ChannelId: 1, Enabled: true},
+			}).Error)
+			require.NoError(t, db.Create(&model.Model{ModelName: "gpt-4o", Endpoints: fmt.Sprintf(`{"%s":"/restricted/path"}`, constant.EndpointTypeOpenAI)}).Error)
+			model.InvalidatePricingCache()
+			_, err := model.ReplaceGroupModelDiscounts("partner", []model.UserModelDiscountInput{{ModelName: "gpt-4o", Discount: 0.6}})
+			require.NoError(t, err)
+			require.NoError(t, db.Create(&model.QuotaData{ModelName: "gpt-4o", CreatedAt: common.GetTimestamp(), TokenUsed: 100}).Error)
+			before, err := service.GetRankingsSnapshot("week")
+			require.NoError(t, err)
+			require.NotEmpty(t, before.Models)
+			save := func(models []string, mode string, groups []string, want bool) {
+				var result struct {
+					Success bool `json:"success"`
+				}
+				res := modelManagementRequest(t, UpdateModelVisibility, http.MethodPut, "/api/models/visibility", gin.H{"models": models, "visibility": gin.H{"mode": mode, "groups": groups}}, &result)
+				require.Equal(t, want, result.Success, res.Body.String())
+			}
+			save(names, "groups", []string{"partner"}, true)
+			save(names, "groups", nil, false)
+			save(names, "groups", []string{"default", "missing"}, false)
+			save([]string{"gpt-4o", ""}, "public", nil, false)
+			require.NoError(t, model.LoadOptionsFromDatabase())
+			assert.Error(t, model.UpdateOption("ModelVisibility", "{}"))
+			if d.kind == "mysql" {
+				assert.False(t, model.CurrentModelVisibility().Allows("GPT-4O ", "default"))
+				assert.True(t, model.CurrentModelVisibility().Allows("GPT-4O", "partner"))
+			}
+			after, err := service.GetRankingsSnapshot("week")
+			require.NoError(t, err)
+			assert.Empty(t, after.Models)
+			rows, _, err := model.SearchModelsWithChannels("", "", "", "", 0, -1)
+			require.NoError(t, err)
+			require.NoError(t, enrichModels(rows))
+			require.Len(t, rows, 3)
+			for _, row := range rows {
+				if row.ModelName != "shared" {
+					require.NotNil(t, row.Visibility)
+					assert.Equal(t, []string{"partner"}, row.Visibility.Groups)
+				}
+			}
+			for _, account := range []string{"", "default", "partner"} {
+				var catalog struct {
+					Data      []model.Pricing                `json:"data"`
+					Endpoints map[string]common.EndpointInfo `json:"supported_endpoint"`
+				}
+				modelManagementRequest(t, func(ctx *gin.Context) {
+					common.SetContextKey(ctx, constant.ContextKeyUserGroup, account)
+					GetPricing(ctx)
+				}, http.MethodGet, "/api/pricing?group=partner", nil, &catalog)
+				prices := pricingByModelName(catalog.Data)
+				assert.Contains(t, prices, "shared")
+				path := "/v1/chat/completions"
+				if account == "partner" {
+					path = "/restricted/path"
+				}
+				assert.Equal(t, path, catalog.Endpoints[string(constant.EndpointTypeOpenAI)].Path)
+				for _, name := range names {
+					_, ok := prices[name]
+					assert.Equal(t, account == "partner", ok)
+				}
+				if account == "" {
+					continue
+				}
+				rr := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rr)
+				common.SetContextKey(c, constant.ContextKeyUserGroup, account)
+				common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+				ListModels(c, constant.ChannelTypeOpenAI)
+				ids := decodeListModelsResponse(t, rr)
+				assert.Contains(t, ids, "shared")
+				_, ok := ids["gpt-4o"]
+				assert.Equal(t, account == "partner", ok)
+				detail := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(detail)
+				ctx.Params = gin.Params{{Key: "model", Value: "gpt-4o"}}
+				common.SetContextKey(ctx, constant.ContextKeyUserGroup, account)
+				common.SetContextKey(ctx, constant.ContextKeyTokenGroup, "default")
+				RetrieveModel(ctx, constant.ChannelTypeOpenAI)
+				if account == "partner" {
+					assert.Contains(t, detail.Body.String(), `"id":"gpt-4o"`)
+				} else {
+					assert.Contains(t, detail.Body.String(), "model_not_found")
+				}
+			}
+			rr := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rr)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+			common.SetContextKey(c, constant.ContextKeyUserGroup, "partner")
+			c.Set("id", 42)
+			GetPricing(c)
+			var prices struct {
+				Discounts map[string]float64 `json:"user_model_discounts"`
+			}
+			require.NoError(t, common.Unmarshal(rr.Body.Bytes(), &prices))
+			assert.Equal(t, 0.6, prices.Discounts["gpt-4o"])
+			assert.Equal(t, 0.8, ratio_setting.GetGroupRatio("partner"))
+			assert.ElementsMatch(t, []string{"shared", "private-b", "gpt-4o"}, model.GetGroupEnabledModels("default"))
+			require.NoError(t, db.Create(&model.PerfMetric{ModelName: "gpt-4o", Group: "default", BucketTs: time.Now().Add(-time.Hour).Unix(), RequestCount: 1, SuccessCount: 1}).Error)
+			summary := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, "/api/perf-metrics/summary?recent_model=gpt-4o", "default")
+			assert.Empty(t, summary.Models)
+			assert.Empty(t, summary.RecentSuccessSeries)
+			assert.Len(t, modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, "/api/perf-metrics/summary", "partner").Models, 1)
+			exposed := ratio_setting.IsExposeRatioEnabled()
+			t.Cleanup(func() { ratio_setting.SetExposeRatioEnabled(exposed); ratio_setting.InvalidateExposedDataCache() })
+			ratio_setting.SetExposeRatioEnabled(true)
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":2,"shared":1}`))
+			ratio_setting.InvalidateExposedDataCache()
+			ratios := modelSquareData[map[string]map[string]any](t, GetRatioConfig, "/api/ratio_config", "")
+			assert.Contains(t, ratios["model_ratio"], "shared")
+			for _, values := range ratios {
+				assert.NotContains(t, values, "gpt-4o")
+			}
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 1).Update("model_mapping", `{"shared":"bridge","bridge":"gpt-4o","gpt-4o":"upstream"}`).Error)
+			save([]string{"gpt-4-gizmo-special"}, "hidden", nil, true)
+			assert.False(t, model.CurrentModelVisibility().Allows("gpt-4-gizmo-special@temperature:0.2", "partner"))
+			save([]string{"gpt-4-gizmo-special"}, "public", nil, true)
+			for _, tc := range []struct {
+				name, account, route string
+				allowed              bool
+			}{
+				{"private-b", "default", "partner", false},
+				{"gpt-4o@temperature:0.2", "default", "default", false},
+				{"gpt-4o", "partner", "default", true},
+				{"shared", "default", "default", false},
+				{"shared", "partner", "default", true},
+			} {
+				rec := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(rec)
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q}`, tc.name)))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				common.SetContextKey(ctx, constant.ContextKeyUserGroup, tc.account)
+				common.SetContextKey(ctx, constant.ContextKeyUsingGroup, tc.route)
+				middleware.Distribute()(ctx)
+				if tc.allowed {
+					assert.False(t, ctx.IsAborted(), rec.Body.String())
+					assert.Equal(t, 1, common.GetContextKeyInt(ctx, constant.ContextKeyChannelId))
+					assert.Equal(t, tc.route, common.GetContextKeyString(ctx, constant.ContextKeyUsingGroup))
+					continue
+				}
+				assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+				assert.True(t, ctx.IsAborted())
+			}
+			save(names[:1], "hidden", nil, true)
+			save(names[1:], "authenticated", nil, true)
+			assert.False(t, model.CurrentModelVisibility().Allows("gpt-4o", "partner"))
+			assert.False(t, model.CurrentModelVisibility().Allows("private-b", ""))
+			assert.True(t, model.CurrentModelVisibility().Allows("private-b", "default"))
+			save(names, "public", nil, true)
+			ratios = modelSquareData[map[string]map[string]any](t, GetRatioConfig, "/api/ratio_config", "")
+			assert.Contains(t, ratios["model_ratio"], "gpt-4o")
+			assert.True(t, model.CurrentModelVisibility().Allows("gpt-4o", ""))
+		})
+	}
 }

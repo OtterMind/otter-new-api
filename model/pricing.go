@@ -1,6 +1,7 @@
 package model
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type PricingPluginVariant struct {
 }
 
 type Pricing struct {
+	endpointOverrides      map[string]common.EndpointInfo
 	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
 	Description            string                               `json:"description,omitempty"`
@@ -64,11 +66,10 @@ type PricingVendor struct {
 }
 
 var (
-	pricingMap           []Pricing
-	vendorsList          []PricingVendor
-	supportedEndpointMap map[string]common.EndpointInfo
-	lastGetPricingTime   time.Time
-	updatePricingLock    sync.Mutex
+	pricingMap         []Pricing
+	vendorsList        []PricingVendor
+	lastGetPricingTime time.Time
+	updatePricingLock  sync.Mutex
 
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
@@ -293,22 +294,31 @@ func updatePricing() {
 	}
 
 	// 再补充模型自定义端点：若配置有效则追加到已有推断，不再裁剪渠道真实能力
-	for modelName, meta := range metaMap {
+	overrides := make(map[string]map[string]common.EndpointInfo)
+	for name, meta := range metaMap {
 		if strings.TrimSpace(meta.Endpoints) == "" {
 			continue
 		}
 		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			endpoints := modelSupportEndpointsStr[modelName]
-			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]any:
-					endpoints = appendPricingEndpoint(endpoints, k)
+		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err != nil {
+			continue
+		}
+		overrides[name] = make(map[string]common.EndpointInfo, len(raw))
+		for kind, value := range raw {
+			ep := common.EndpointInfo{Method: "POST"}
+			switch v := value.(type) {
+			case string:
+				ep.Path = v
+			case map[string]any:
+				ep.Path, _ = v["path"].(string)
+				if method, ok := v["method"].(string); ok {
+					ep.Method = strings.ToUpper(method)
 				}
+			default:
+				continue
 			}
-			if len(endpoints) > 0 {
-				modelSupportEndpointsStr[modelName] = endpoints
-			}
+			modelSupportEndpointsStr[name] = appendPricingEndpoint(modelSupportEndpointsStr[name], kind)
+			overrides[name][kind] = ep
 		}
 	}
 
@@ -322,48 +332,10 @@ func updatePricing() {
 		modelSupportEndpointTypes[model] = supportedEndpoints
 	}
 
-	// 构建全局 supportedEndpointMap（默认 + 自定义覆盖）
-	supportedEndpointMap = make(map[string]common.EndpointInfo)
-	// 1. 默认端点
-	for _, endpoints := range modelSupportEndpointTypes {
-		for _, et := range endpoints {
-			if info, ok := common.GetDefaultEndpointInfo(et); ok {
-				if _, exists := supportedEndpointMap[string(et)]; !exists {
-					supportedEndpointMap[string(et)] = info
-				}
-			}
-		}
-	}
-	// 2. 自定义端点（models 表）覆盖默认
-	for _, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
-			continue
-		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			for k, v := range raw {
-				switch val := v.(type) {
-				case string:
-					supportedEndpointMap[k] = common.EndpointInfo{Path: val, Method: "POST"}
-				case map[string]any:
-					ep := common.EndpointInfo{Method: "POST"}
-					if p, ok := val["path"].(string); ok {
-						ep.Path = p
-					}
-					if m, ok := val["method"].(string); ok {
-						ep.Method = strings.ToUpper(m)
-					}
-					supportedEndpointMap[k] = ep
-				default:
-					// ignore unsupported types
-				}
-			}
-		}
-	}
-
 	pricingMap = make([]Pricing, 0)
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
+			endpointOverrides:      overrides[model],
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],
@@ -498,5 +470,23 @@ func updatePricing() {
 
 // GetSupportedEndpointMap 返回全局端点到路径的映射
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
-	return supportedEndpointMap
+	return PricingEndpoints(GetPricing())
+}
+
+// Merge overrides only after filtering the catalog. A private model can
+// override an endpoint type that is also used by a public model.
+func PricingEndpoints(pricing []Pricing) map[string]common.EndpointInfo {
+	endpoints := make(map[string]common.EndpointInfo)
+	for _, item := range pricing {
+		for _, kind := range item.SupportedEndpointTypes {
+			if _, exists := endpoints[string(kind)]; exists {
+				continue
+			}
+			if info, ok := common.GetDefaultEndpointInfo(kind); ok {
+				endpoints[string(kind)] = info
+			}
+		}
+		maps.Copy(endpoints, item.endpointOverrides)
+	}
+	return endpoints
 }

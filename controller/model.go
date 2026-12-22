@@ -233,6 +233,8 @@ func getModelListGroups(c *gin.Context) (modelListGroups, error) {
 // modelListPolicy applies the same token and pricing visibility rules to
 // the host model lists and to plugin-native model discovery.
 type modelListPolicy struct {
+	visibility       *model.VisibilityPolicy
+	userGroup        string
 	acceptUnsetPrice bool
 	limited          bool
 	models           map[string]bool
@@ -252,6 +254,8 @@ func requestModelListPolicy(c *gin.Context) modelListPolicy {
 
 	limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
 	return modelListPolicy{
+		visibility:       model.CurrentModelVisibility(),
+		userGroup:        common.GetContextKeyString(c, constant.ContextKeyUserGroup),
 		acceptUnsetPrice: acceptUnsetRatioModel,
 		limited:          common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled),
 		models:           limits,
@@ -259,6 +263,9 @@ func requestModelListPolicy(c *gin.Context) modelListPolicy {
 }
 
 func (p modelListPolicy) allows(name string) bool {
+	if !p.visibility.Allows(name, p.userGroup) {
+		return false
+	}
 	if p.limited && !p.models[name] && !p.models[ratio_setting.RoutingMatchModelName(name)] {
 		return false
 	}
@@ -346,14 +353,19 @@ func ChannelListModels(c *gin.Context) {
 }
 
 func DashboardListModels(c *gin.Context) {
+	policy := model.CurrentModelVisibility()
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	modelsByChannel := make(map[int][]string, len(channelId2Models))
 	for channelType, models := range channelId2Models {
 		modelsByChannel[channelType] = append([]string(nil), models...)
 	}
 	for channelType := 1; channelType <= constant.ChannelTypeDummy; channelType++ {
 		if models := channelTypePluginModels(channelType); len(models) > 0 {
-			modelsByChannel[channelType] = models
+			modelsByChannel[channelType] = slices.Clone(models)
 		}
+	}
+	for channelType, names := range modelsByChannel {
+		modelsByChannel[channelType] = slices.DeleteFunc(names, func(name string) bool { return !policy.Allows(name, userGroup) })
 	}
 	c.JSON(200, gin.H{
 		"success": true,
@@ -370,7 +382,10 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
-	if aiModel, ok := openAIModelsMap[modelId]; ok {
+	groups, err := getModelListGroups(c)
+	aiModel, known := openAIModelsMap[modelId]
+	if known && err == nil && requestModelListPolicy(c).allows(modelId) &&
+		slices.Contains(service.GetGroupsEnabledModels(groups.ownerGroups), modelId) {
 		switch modelType {
 		case constant.ChannelTypeAnthropic:
 			c.JSON(200, dto.AnthropicModel{

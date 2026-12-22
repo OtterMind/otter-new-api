@@ -295,6 +295,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if mappedBeforeValidate {
 		info.UpstreamModelName = info.OriginModelName
 		if err := helper.ModelMappedHelper(c, info, nil); err != nil {
+			if errors.Is(err, model.ErrModelAccessDenied) {
+				return nil, service.TaskErrorWrapperLocal(err, "access_denied", http.StatusForbidden)
+			}
 			return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 		}
 	}
@@ -313,10 +316,17 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		modelName = service.CoverTaskActionToModelName(platform, info.Action)
 	}
 
+	// Remixes and synthesized task actions may only get a model after distribution.
+	if !model.CurrentModelVisibility().Allows(modelName, info.UserGroup) {
+		return nil, service.TaskErrorWrapperLocal(errors.New("model access denied"), "access_denied", http.StatusForbidden)
+	}
 	if !mappedBeforeValidate {
 		info.OriginModelName = modelName
 		info.UpstreamModelName = modelName
 		if err := helper.ModelMappedHelper(c, info, nil); err != nil {
+			if errors.Is(err, model.ErrModelAccessDenied) {
+				return nil, service.TaskErrorWrapperLocal(err, "access_denied", http.StatusForbidden)
+			}
 			return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 		}
 	}

@@ -25,6 +25,7 @@ import type {
   GetVendorsResponse,
   GetVendorResponse,
   Model,
+  ModelVisibility,
   Vendor,
   SearchModelsParams,
   SyncUpstreamResponse,
@@ -42,6 +43,17 @@ import type {
 // ============================================================================
 // Model CRUD Operations
 // ============================================================================
+
+export async function updateModelVisibility(
+  models: string[],
+  visibility: ModelVisibility
+) {
+  const response = await api.put('/api/models/visibility', {
+    models,
+    visibility,
+  })
+  return response.data
+}
 
 type GuestDisplayGroupResponse = {
   success: boolean

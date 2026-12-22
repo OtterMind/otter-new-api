@@ -336,3 +336,19 @@ func enrichModels(models []*model.Model) error {
 	}
 	return nil
 }
+
+func UpdateModelVisibility(c *gin.Context) {
+	var req struct {
+		Models     []string              `json:"models"`
+		Visibility model.ModelVisibility `json:"visibility"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	if err := model.UpdateModelVisibility(req.Models, req.Visibility); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}

@@ -190,6 +190,7 @@ func InitOptionMap() {
 	maps.Copy(common.OptionMap, modelConfigs)
 
 	common.OptionMapRWMutex.Unlock()
+	modelVisibility.Store(&VisibilityPolicy{unavailable: true})
 	if err := LoadOptionsFromDatabase(); err != nil {
 		common.SysError(common.LogText("failed to load options from database: %s", err.Error()))
 	}
@@ -198,6 +199,8 @@ func InitOptionMap() {
 // LoadOptionsFromDatabase applies every stored option. A failed read keeps
 // the options in memory as they are.
 func LoadOptionsFromDatabase() error {
+	visibilityMutex.Lock()
+	defer visibilityMutex.Unlock()
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
 	passkeyOptionMutex.Lock()
@@ -211,8 +214,13 @@ func LoadOptionsFromDatabase() error {
 			common.SysError(common.LogText("invalid request policy: %s", err.Error()))
 		}
 	}()
+	visibility := "{}"
 	passkeyOptions := make(map[string]string)
 	for _, option := range options {
+		if option.Key == modelVisibilityOption {
+			visibility = option.Value
+			continue
+		}
 		if IsPasskeyDomainOption(option.Key) {
 			passkeyOptions[option.Key] = option.Value
 			continue
@@ -223,7 +231,7 @@ func LoadOptionsFromDatabase() error {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
-	return nil
+	return loadModelVisibility(visibility)
 }
 
 func SyncOptions(frequency int) {
@@ -248,6 +256,9 @@ func GuestDisplayGroup() string {
 func validateOptionValue(key string, value string) error {
 	if key == GuestDisplayGroupOption && value != "" {
 		return validateDiscountGroup(value)
+	}
+	if strings.EqualFold(strings.TrimSpace(key), modelVisibilityOption) {
+		return common.NewMessage("Invalid parameters")
 	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly

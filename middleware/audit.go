@@ -86,6 +86,7 @@ var auditRouteActions = map[string]string{
 
 	// 模型元数据
 	"POST /api/models/":              "model.create",
+	"PUT /api/models/visibility":     "model.visibility",
 	"PUT /api/models/":               "model.update",
 	"DELETE /api/models/:id":         "model.delete",
 	"POST /api/models/sync_upstream": "model.sync_upstream",

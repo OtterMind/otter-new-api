@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -28,14 +29,16 @@ func usablePerfMetricGroups(c *gin.Context) []string {
 }
 
 func GetPerfMetricsSummary(c *gin.Context) {
-	getPerfMetricsSummary(c, usablePerfMetricGroups(c))
+	policy := model.CurrentModelVisibility()
+	group := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	getPerfMetricsSummary(c, usablePerfMetricGroups(c), func(name string) bool { return policy.Allows(name, group) })
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {
-	getPerfMetricsSummary(c, append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"))
+	getPerfMetricsSummary(c, append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"), nil)
 }
 
-func getPerfMetricsSummary(c *gin.Context, groups []string) {
+func getPerfMetricsSummary(c *gin.Context, groups []string, allowed func(string) bool) {
 	hours := 24
 	if rawHours := c.Query("hours"); rawHours != "" {
 		if parsed, err := strconv.Atoi(rawHours); err == nil {
@@ -48,7 +51,7 @@ func getPerfMetricsSummary(c *gin.Context, groups []string) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
-	result, err := perfmetrics.QuerySummaryAll(hours, groups, recentModels...)
+	result, err := perfmetrics.QueryVisibleSummary(hours, groups, allowed, recentModels...)
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, err)
 		return
@@ -77,11 +80,15 @@ func GetPerfMetrics(c *gin.Context) {
 		}
 	}
 
+	groups := usablePerfMetricGroups(c)
+	if !model.CurrentModelVisibility().Allows(modelName, common.GetContextKeyString(c, constant.ContextKeyUserGroup)) {
+		groups = []string{}
+	}
 	result, err := perfmetrics.Query(perfmetrics.QueryParams{
 		Model:         modelName,
 		Group:         c.Query("group"),
 		Hours:         hours,
-		AllowedGroups: usablePerfMetricGroups(c),
+		AllowedGroups: groups,
 	})
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, err)

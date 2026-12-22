@@ -57,6 +57,7 @@ type Model struct {
 
 	HasMetadata            bool             `json:"has_metadata" gorm:"-"`
 	ConfiguredChannelCount int              `json:"configured_channel_count" gorm:"-"`
+	Visibility             *ModelVisibility `json:"visibility,omitempty" gorm:"-"`
 	SquareState            ModelSquareState `json:"square_state" gorm:"-"`
 }
 
@@ -124,10 +125,11 @@ func FillModelSquareStates(rows []*Model, configured map[string][]int, connectio
 	for _, connection := range connections {
 		available[connection.Model] = true
 	}
+	visibility := CurrentModelVisibility()
 	states := make(map[string]ModelSquareState, len(names))
 	for _, name := range names {
 		state := ModelSquareUnavailable
-		if policy := resolved[name]; policy != nil && policy.Status != 1 {
+		if policy := resolved[name]; (policy != nil && policy.Status != 1) || visibility.rule(name).Mode == "hidden" {
 			state = ModelSquareHidden
 		} else if available[name] {
 			state = ModelSquareVisible
@@ -139,6 +141,8 @@ func FillModelSquareStates(rows []*Model, configured map[string][]int, connectio
 			continue
 		}
 		if row.NameRule == NameRuleExact {
+			rule := visibility.rule(row.ModelName)
+			row.Visibility = &rule
 			row.SquareState = states[row.ModelName]
 			continue
 		}

@@ -75,6 +75,24 @@ export function ModelSquareStatus(props: { model: Model; detail?: boolean }) {
     default:
       return <span className='text-muted-foreground'>—</span>
   }
+  const access = props.model.visibility
+  if (access?.mode === 'hidden') {
+    label = t('Access blocked')
+    description = t(
+      'Hidden from the model square and blocked for API requests.'
+    )
+  } else if (
+    props.model.square_state === 'visible' &&
+    access?.mode === 'groups'
+  ) {
+    label = t('Selected groups')
+    description = access.groups?.join(', ') || t('Access blocked')
+  } else if (
+    props.model.square_state === 'visible' &&
+    access?.mode === 'authenticated'
+  ) {
+    label = t('Signed-in users')
+  }
   const badge = (
     <StatusBadge
       variant={variant}

@@ -210,6 +210,10 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return QueryVisibleSummary(hours, groups, nil, recentModels...)
+}
+
+func QueryVisibleSummary(hours int, groups []string, allowed func(string) bool, recentModels ...string) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
 	}
@@ -221,7 +225,7 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 
 	recentBuckets := make(map[string]map[int64]counters, len(recentModels))
 	for _, name := range recentModels {
-		if name == "" {
+		if name == "" || (allowed != nil && !allowed(name)) {
 			continue
 		}
 		if _, exists := recentBuckets[name]; exists {
@@ -294,6 +298,9 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 	// Requested models are summarized over the same hours as their status samples.
 	totals := map[string]counters{}
 	for name, buckets := range modelBuckets {
+		if allowed != nil && !allowed(name) {
+			continue
+		}
 		fromTs := startTs
 		if points, ok := recentSeries[name]; ok {
 			fromTs = points[0].Ts

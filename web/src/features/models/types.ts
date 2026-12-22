@@ -35,7 +35,13 @@ export interface BoundChannel {
  */
 export type ModelSquareState = 'visible' | 'unavailable' | 'hidden' | 'partial'
 
+export type ModelVisibility = {
+  mode: 'public' | 'authenticated' | 'groups' | 'hidden'
+  groups?: string[]
+}
+
 export interface Model {
+  visibility?: ModelVisibility
   square_state?: ModelSquareState
   has_metadata?: boolean
   configured_channel_count?: number

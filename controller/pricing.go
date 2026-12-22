@@ -15,7 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string]string) []model.Pricing {
+func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string]string, userGroup string) []model.Pricing {
 	if len(pricing) == 0 {
 		return pricing
 	}
@@ -24,7 +24,11 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 	}
 
 	filtered := make([]model.Pricing, 0, len(pricing))
+	policy := model.CurrentModelVisibility()
 	for _, item := range pricing {
+		if !policy.Allows(item.ModelName, userGroup) {
+			continue
+		}
 		// The pricing cache is shared by all viewers.
 		groups := make([]string, 0, len(item.EnableGroup))
 		for _, group := range item.EnableGroup {
@@ -43,7 +47,7 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 func GetPricing(c *gin.Context) {
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usableGroup := service.GetUserUsableGroups(userGroup)
-	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup)
+	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup, userGroup)
 	groupRatio := ratio_setting.GetGroupRatioCopy()
 	for group := range groupRatio {
 		if _, ok := usableGroup[group]; !ok {
@@ -91,16 +95,26 @@ func GetPricing(c *gin.Context) {
 		}
 	}
 
+	vendorIDs := make(map[int]bool)
+	for _, item := range pricing {
+		vendorIDs[item.VendorID] = true
+	}
+	vendors := make([]model.PricingVendor, 0, len(vendorIDs))
+	for _, v := range model.GetVendors() {
+		if vendorIDs[v.ID] {
+			vendors = append(vendors, v)
+		}
+	}
 	c.JSON(200, gin.H{
 		"success":                true,
 		"data":                   pricing,
-		"vendors":                model.GetVendors(),
+		"vendors":                vendors,
 		"group_ratio":            groupRatio,
 		"usable_group":           usableGroup,
 		"user_model_discounts":   userModelDiscounts,
 		"model_discount_sources": modelDiscountSources,
 		"guest_reference_prices": userID <= 0 && len(userModelDiscounts) > 0,
-		"supported_endpoint":     model.GetSupportedEndpointMap(),
+		"supported_endpoint":     model.PricingEndpoints(pricing),
 		"auto_groups":            service.GetUserAutoGroup(userGroup),
 		"model_order":            service.BuildModelSquareOrder(pricing),
 		"pricing_version":        "a42d372ccf0b5dd13ecf71203521f9d2",

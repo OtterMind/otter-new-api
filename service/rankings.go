@@ -111,8 +111,9 @@ type rankingPeriodConfig struct {
 }
 
 type rankingCacheItem struct {
-	expiresAt time.Time
-	data      *RankingsResponse
+	visibility *model.VisibilityPolicy
+	expiresAt  time.Time
+	data       *RankingsResponse
 }
 
 type rankingModelMeta struct {
@@ -142,22 +143,24 @@ func GetRankingsSnapshot(period string) (*RankingsResponse, error) {
 	}
 
 	now := time.Now()
+	policy := model.CurrentModelVisibility()
 	rankingCacheMu.Lock()
-	if item, ok := rankingCache[config.id]; ok && now.Before(item.expiresAt) {
+	if item, ok := rankingCache[config.id]; ok && item.visibility == policy && now.Before(item.expiresAt) {
 		rankingCacheMu.Unlock()
 		return item.data, nil
 	}
 	rankingCacheMu.Unlock()
 
-	data, err := buildRankingsSnapshot(config, now)
+	data, err := buildRankingsSnapshot(config, now, policy)
 	if err != nil {
 		return nil, err
 	}
 
 	rankingCacheMu.Lock()
 	rankingCache[config.id] = rankingCacheItem{
-		expiresAt: now.Add(rankingCacheTTL),
-		data:      data,
+		visibility: policy,
+		expiresAt:  now.Add(rankingCacheTTL),
+		data:       data,
 	}
 	rankingCacheMu.Unlock()
 
@@ -179,7 +182,7 @@ func rankingConfig(period string) (rankingPeriodConfig, error) {
 	}
 }
 
-func buildRankingsSnapshot(config rankingPeriodConfig, now time.Time) (*RankingsResponse, error) {
+func buildRankingsSnapshot(config rankingPeriodConfig, now time.Time, policy *model.VisibilityPolicy) (*RankingsResponse, error) {
 	startTime, endTime := rankingTimeRange(config, now)
 	currentTotals, err := model.GetRankingQuotaTotals(startTime, endTime)
 	if err != nil {
@@ -199,6 +202,11 @@ func buildRankingsSnapshot(config rankingPeriodConfig, now time.Time) (*Rankings
 		}
 	}
 
+	// Filter before computing shares, ranks, movers and historical series.
+	restricted := func(row model.RankingQuotaTotal) bool { return !policy.Allows(row.ModelName, "") }
+	currentTotals = slices.DeleteFunc(currentTotals, restricted)
+	previousTotals = slices.DeleteFunc(previousTotals, restricted)
+	currentBuckets = slices.DeleteFunc(currentBuckets, func(row model.RankingQuotaBucket) bool { return !policy.Allows(row.ModelName, "") })
 	meta := buildRankingModelMeta()
 	totalTokens := sumRankingTokens(currentTotals)
 	previousRankByModel := rankingRankMap(previousTotals)

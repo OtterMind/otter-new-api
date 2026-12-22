@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -686,10 +687,12 @@ func GetUserModels(c *gin.Context) {
 			groupsToQuery = []string{group}
 		}
 	}
+	policy := model.CurrentModelVisibility()
+	names := service.GetGroupsEnabledModels(groupsToQuery)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    service.GetGroupsEnabledModels(groupsToQuery),
+		"data":    slices.DeleteFunc(names, func(name string) bool { return !policy.Allows(name, user.Group) }),
 	})
 }
 

@@ -120,8 +120,8 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	filters := GetChannelConstraints(param.Ctx).Filters
 	affinityRetryOffset := param.Ctx.GetInt(ginKeyChannelAffinityRetryOffset)
 
+	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 	if param.TokenGroup == "auto" {
-		userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 		autoGroups := GetRequestAutoGroups(param.Ctx, userGroup)
 		if len(autoGroups) == 0 {
 			return nil, param.TokenGroup, errors.New("auto groups is not enabled")
@@ -153,7 +153,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
 			candidate, groupErr := model.GetRandomSatisfiedChannel(
-				autoGroup,
+				ChannelRoutingGroup(userGroup, autoGroup),
 				param.ModelName,
 				priorityRetry,
 				filters,
@@ -203,7 +203,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	}
 
 	channel, err := model.GetRandomSatisfiedChannel(
-		param.TokenGroup,
+		ChannelRoutingGroup(userGroup, param.TokenGroup),
 		param.ModelName,
 		max(param.GetRetry()-affinityRetryOffset, 0),
 		filters,
@@ -327,6 +327,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		return channel, "", nil
 	}
 
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usingGroup := retry.TokenGroup
 	var channel *model.Channel
 	var selectGroup string
@@ -340,9 +341,8 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			}
 			if affinitySatisfied {
 				if usingGroup == "auto" {
-					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 					for _, g := range GetRequestAutoGroups(c, userGroup) {
-						if model.IsChannelEnabledForGroupModel(g, modelName, preferred.Id) {
+						if model.IsChannelEnabledForGroupModel(ChannelRoutingGroup(userGroup, g), modelName, preferred.Id) {
 							selectGroup = g
 							common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
 							channel = preferred
@@ -351,7 +351,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 							break
 						}
 					}
-				} else if model.IsChannelEnabledForGroupModel(usingGroup, modelName, preferred.Id) {
+				} else if model.IsChannelEnabledForGroupModel(ChannelRoutingGroup(userGroup, usingGroup), modelName, preferred.Id) {
 					channel = preferred
 					selectGroup = usingGroup
 					affinityUsable = true
@@ -374,9 +374,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		if channel == nil && err == nil {
 			groups := []string{usingGroup}
 			if usingGroup == "auto" {
-				groups = GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+				groups = GetRequestAutoGroups(c, userGroup)
 			}
-			configured, err = model.IsModelConfiguredForGroups(groups, modelName)
+			configured, err = model.IsModelConfiguredForGroups(ChannelRoutingGroups(userGroup, groups), modelName)
 		}
 		if err != nil {
 			showGroup := usingGroup

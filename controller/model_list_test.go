@@ -2,9 +2,11 @@ package controller
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,8 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -974,6 +978,111 @@ func TestModelVisibilityBatchAndAccess(t *testing.T) {
 			ratios = modelSquareData[map[string]map[string]any](t, GetRatioConfig, "/api/ratio_config", "")
 			assert.Contains(t, ratios["model_ratio"], "gpt-4o")
 			assert.True(t, model.CurrentModelVisibility().Allows("gpt-4o", ""))
+		})
+	}
+}
+
+func TestSharedDefaultChannels(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	withSelfUseModeEnabled(t)
+	originalShared := common.ShareDefaultChannels
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		common.ShareDefaultChannels = originalShared
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+	})
+	for _, d := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(d.kind, func(t *testing.T) {
+			if d.env != "" && os.Getenv(d.env) == "" {
+				t.Skip("set " + d.env)
+			}
+			db := modelManagementDB(t, d.kind, os.Getenv(d.env))
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.GroupModelDiscountSet{}, &model.UserModelDiscount{}))
+			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public","partner":"Partner"}`))
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"partner":0.8,"other":1}`))
+			names := []string{"public-model", "partner-only", "default-only"}
+			require.NoError(t, db.Create(&model.Channel{Id: 1, Name: "shared", Type: constant.ChannelTypeOpenAI, Key: "test", Status: common.ChannelStatusEnabled, Group: "default", Models: strings.Join(names, ",")}).Error)
+			for _, name := range names {
+				require.NoError(t, db.Create(&model.Ability{Model: name, Group: "default", ChannelId: 1, Enabled: true}).Error)
+			}
+			t.Cleanup(func() {
+				require.NoError(t, model.UpdateModelVisibility(names, model.ModelVisibility{Mode: "public"}))
+				model.InvalidatePricingCache()
+			})
+			for _, group := range []string{"partner", "default"} {
+				require.NoError(t, model.UpdateModelVisibility([]string{group + "-only"}, model.ModelVisibility{Mode: "groups", Groups: []string{group}}))
+			}
+			_, err := model.ReplaceGroupModelDiscounts("partner", []model.UserModelDiscountInput{{ModelName: "public-model", Discount: 0.6}})
+			require.NoError(t, err)
+			for _, tc := range []struct {
+				account, token  string
+				shared, limited bool
+				want            []string
+			}{
+				{"partner", "", false, false, nil},
+				{"partner", "", true, false, names[:2]},
+				{"partner", "partner", true, true, names[:1]},
+				{"partner", "auto", true, false, names[:2]},
+				{"other", "", true, false, names[:1]},
+				{"default", "partner", true, false, []string{"public-model", "default-only"}},
+				{"removed", "", true, false, nil},
+			} {
+				common.ShareDefaultChannels = tc.shared
+				route := tc.token
+				if route == "" {
+					route = tc.account
+				}
+				setup := func(ctx *gin.Context) {
+					common.SetContextKey(ctx, constant.ContextKeyUserGroup, tc.account)
+					common.SetContextKey(ctx, constant.ContextKeyTokenGroup, tc.token)
+					common.SetContextKey(ctx, constant.ContextKeyUsingGroup, route)
+					if tc.token == "auto" {
+						common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"partner", "default"})
+					}
+					if tc.limited {
+						common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
+						common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, map[string]bool{"public-model": true})
+					}
+				}
+				rec := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(rec)
+				setup(ctx)
+				ListModels(ctx, constant.ChannelTypeOpenAI)
+				ids := decodeListModelsResponse(t, rec)
+				assert.ElementsMatch(t, tc.want, slices.Collect(maps.Keys(ids)), "%+v", tc)
+				for _, name := range names {
+					res := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(res)
+					setup(c)
+					c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q}`, name)))
+					c.Request.Header.Set("Content-Type", "application/json")
+					middleware.Distribute()(c)
+					if !slices.Contains(tc.want, name) {
+						want := http.StatusForbidden
+						if len(tc.want) == 0 && (name == "public-model" || name == tc.account+"-only") {
+							want = http.StatusNotFound
+						}
+						assert.Equal(t, want, res.Code, "%+v %s", tc, name)
+						continue
+					}
+					require.False(t, c.IsAborted(), res.Body.String())
+					assert.Equal(t, 1, common.GetContextKeyInt(c, constant.ContextKeyChannelId))
+					if tc.account == "partner" && name == "public-model" {
+						info := &relaycommon.RelayInfo{
+							UserId:          42,
+							UserGroup:       common.GetContextKeyString(c, constant.ContextKeyUserGroup),
+							UsingGroup:      common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
+							OriginModelName: name,
+						}
+						assert.Equal(t, 0.8, helper.HandleGroupRatio(c, info).GroupRatio)
+						discount, err := helper.ResolveModelDiscount(info)
+						require.NoError(t, err)
+						assert.Equal(t, 0.6, discount.Discount)
+					}
+				}
+			}
 		})
 	}
 }

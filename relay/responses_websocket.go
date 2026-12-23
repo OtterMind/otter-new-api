@@ -701,7 +701,8 @@ func (s *responsesWSSession) restoreConnectionContext(c *gin.Context, model stri
 			group = s.lockedGroup
 			common.SetContextKey(c, appconstant.ContextKeyAutoGroup, group)
 		}
-		if !appmodel.IsChannelEnabledForGroupModel(group, model, s.lockedChannelID) {
+		routeGroup := service.ChannelRoutingGroup(common.GetContextKeyString(c, appconstant.ContextKeyUserGroup), group)
+		if !appmodel.IsChannelEnabledForGroupModel(routeGroup, model, s.lockedChannelID) {
 			return types.NewErrorWithStatusCode(errors.New("the connection channel is no longer allowed for this group and model"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 		}
 	}

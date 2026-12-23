@@ -688,7 +688,7 @@ func GetUserModels(c *gin.Context) {
 		}
 	}
 	policy := model.CurrentModelVisibility()
-	names := service.GetGroupsEnabledModels(groupsToQuery)
+	names := service.GetGroupsEnabledModels(service.ChannelRoutingGroups(user.Group, groupsToQuery))
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

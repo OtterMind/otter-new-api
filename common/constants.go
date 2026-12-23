@@ -95,6 +95,7 @@ var EmailLoginAuthServerList = []string{
 
 var DebugEnabled bool
 var MemoryCacheEnabled bool
+var ShareDefaultChannels bool
 
 var LogConsumeEnabled = true
 

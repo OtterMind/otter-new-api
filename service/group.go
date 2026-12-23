@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -39,6 +40,32 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 		}
 	}
 	return groupsCopy
+}
+
+// ChannelRoutingGroup resolves channel ownership only. Keep the logical group
+// for billing, rate limits, Auto snapshots and account visibility checks.
+func ChannelRoutingGroup(userGroup, group string) string {
+	if !common.ShareDefaultChannels || userGroup == "" || group == "default" || group == "auto" || group == "" {
+		return group
+	}
+	if ratio_setting.ContainsGroupRatio(group) && IsUserSelectableGroup(userGroup, "default") {
+		return "default"
+	}
+	return group
+}
+
+func ChannelRoutingGroups(userGroup string, groups []string) []string {
+	if !common.ShareDefaultChannels || len(groups) == 0 {
+		return groups
+	}
+	routes := make([]string, 0, len(groups))
+	for _, group := range groups {
+		route := ChannelRoutingGroup(userGroup, group)
+		if !slices.Contains(routes, route) {
+			routes = append(routes, route)
+		}
+	}
+	return routes
 }
 
 func GroupInUserUsableGroups(userGroup, groupName string) bool {
@@ -97,14 +124,19 @@ func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
 // global Auto list; a present (even empty) value is an explicit token snapshot.
 func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
 	value, ok := common.GetContextKey(c, constant.ContextKeyTokenAutoGroups)
-	if !ok {
-		return GetUserAutoGroup(userGroup)
+	var groups []string
+	if ok {
+		snapshot, _ := value.([]string)
+		groups = FilterUserTokenAutoGroups(userGroup, snapshot)
+	} else {
+		groups = GetUserAutoGroup(userGroup)
 	}
-	groups, ok := value.([]string)
-	if !ok {
-		return []string{}
+	// In a shared pool every selectable group points at the same channels.
+	// Retain the first logical group so a retry cannot change its price.
+	if common.ShareDefaultChannels && len(groups) > 1 && userGroup != "" && IsUserSelectableGroup(userGroup, "default") {
+		return groups[:1]
 	}
-	return FilterUserTokenAutoGroups(userGroup, groups)
+	return groups
 }
 
 // GetGroupsEnabledModels 按 groups 顺序获取各分组启用的模型并去重

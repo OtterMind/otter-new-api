@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import type { CustomOAuthBinding } from '@/lib/oauth'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
+import { createServerError } from '@/lib/server-error-message'
 import type { LoginSession } from '@/stores/auth-store'
 
 import { normalizeUserSettings } from './lib/user-settings'
@@ -43,6 +44,15 @@ import type {
 export async function getUserProfile(): Promise<ApiResponse<UserProfile>> {
   const res = await api.get('/api/user/self')
   return res.data
+}
+
+export async function applyInviteCode(inviteCode: string): Promise<string> {
+  const { data } = await api.post<ApiResponse<{ group: string }>>(
+    '/api/user/self/invite_code',
+    { invite_code: inviteCode }
+  )
+  if (!data.success || !data.data?.group) throw createServerError(data)
+  return data.data.group
 }
 
 /**

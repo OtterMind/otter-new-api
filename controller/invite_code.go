@@ -76,6 +76,38 @@ func validateInviteCodeString(code string) error {
 	return nil
 }
 
+func ApplyInviteCode(c *gin.Context) {
+	identity, ok := requireBrowserSession(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		InviteCode string `json:"invite_code"`
+	}
+	if c.ContentType() != gin.MIMEJSON || common.DecodeJson(c.Request.Body, &req) != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	code := strings.TrimSpace(req.InviteCode)
+	if validateInviteCodeString(code) != nil {
+		common.ApiErrorT(c, "Invalid or unavailable invitation code")
+		return
+	}
+	invite, err := model.ApplyInviteCode(identity.UserID, strings.ToUpper(code))
+	if errors.Is(err, model.ErrInvalidInviteCode) {
+		common.ApiErrorT(c, "Invalid or unavailable invitation code")
+		return
+	}
+	if err != nil {
+		common.ApiErrorT(c, "Database error, please contact the administrator")
+		return
+	}
+	model.RecordLog(identity.UserID, model.LogTypeSystem, common.NewMessage("Applied invitation code ID {{id}}, joined group {{group}}", map[string]any{
+		"id": invite.Id, "group": invite.Group,
+	}))
+	common.ApiSuccess(c, gin.H{"group": invite.Group})
+}
+
 func generateRandomInviteCode() (string, error) {
 	maxIdx := big.NewInt(int64(len(inviteCodeAlphabet)))
 	var builder strings.Builder

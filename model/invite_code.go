@@ -201,7 +201,7 @@ func BatchDeleteInviteCodes(ids []int) (int64, error) {
 }
 
 // Write first so SQLite does not have to upgrade a read snapshot to a
-// writer. The caller rolls back the claim if the group or registration fails.
+// writer. The caller rolls back the claim if assigning the group fails.
 func ClaimInviteCodeWithTx(tx *gorm.DB, code string) (*InviteCode, error) {
 	now := common.GetTimestamp()
 	res := tx.Model(&InviteCode{}).
@@ -226,4 +226,43 @@ func ClaimInviteCodeWithTx(tx *gorm.DB, code string) (*InviteCode, error) {
 		return nil, ErrInvalidInviteCode
 	}
 	return &invite, nil
+}
+
+// ApplyInviteCode assigns a registration group to an existing default account.
+func ApplyInviteCode(userID int, code string) (*InviteCode, error) {
+	var claimed *InviteCode
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		invite, err := ClaimInviteCodeWithTx(tx, code)
+		if err != nil {
+			return err
+		}
+		if invite.Group == "default" {
+			return ErrInvalidInviteCode
+		}
+
+		// Different codes can race for one account. Compare the locked group
+		// in Go because database collations may fold distinct group names.
+		var user User
+		err = lockForUpdate(tx).Select("id", "group").
+			Where("id = ? AND role = ? AND status = ?", userID, common.RoleCommonUser, common.UserStatusEnabled).
+			First(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrInvalidInviteCode
+		}
+		if err != nil {
+			return err
+		}
+		if user.Group != "default" {
+			return ErrInvalidInviteCode
+		}
+		claimed = invite
+		return tx.Model(&user).Update("group", invite.Group).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := RefreshUserGroupCache(userID); err != nil {
+		common.SysError(common.LogText("Failed to refresh group cache after invitation for user %d: %v", userID, err))
+	}
+	return claimed, nil
 }

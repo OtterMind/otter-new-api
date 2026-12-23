@@ -15,7 +15,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -546,4 +548,117 @@ func TestInviteCodeBatchAndLimits(t *testing.T) {
 	assert.Equal(t, 3, updated.UsedCount)
 	assert.Equal(t, "vip", updated.Group)
 	assert.Equal(t, code.Code, updated.Code)
+}
+
+func TestApplyInviteCodeSession(t *testing.T) {
+	admin, legacy := setupAccessTokenAudit(t)
+	cache := miniredis.RunT(t)
+	oldRedis, oldRDB, oldFrequency := common.RedisEnabled, common.RDB, common.SyncFrequency
+	common.RedisEnabled, common.SyncFrequency = true, 60
+	common.RDB = redis.NewClient(&redis.Options{Addr: cache.Addr()})
+	t.Cleanup(func() {
+		_ = common.RDB.Close()
+		common.RedisEnabled, common.RDB, common.SyncFrequency = oldRedis, oldRDB, oldFrequency
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.InviteCode{}))
+	oldRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1}`))
+	user := model.User{Username: "member", Role: common.RoleCommonUser, AffCode: "member", Status: common.UserStatusEnabled, AuthVersion: 1, Quota: 17, InviterId: admin.Id}
+	require.NoError(t, model.DB.Create(&user).Error)
+	code := &model.InviteCode{Code: "VIP-2026", Group: "vip"}
+	require.NoError(t, model.CreateInviteCodes([]*model.InviteCode{code}))
+	token, _ := createScopedAccessToken(t, user.Id, 0, "profile:write")
+	_, session := createAccessTokenTestSession(t, user.Id, "invite-member")
+	_, adminSession := createAccessTokenTestSession(t, admin.Id, "invite-admin")
+	const path = "/api/user/self/invite_code"
+	router := gin.New()
+	router.POST(path, middleware.UserAuth(), ApplyInviteCode)
+
+	payload := fmt.Sprintf(`{"invite_code":" vip-2026 ","group":"other","user_id":%d}`, admin.Id)
+	before, err := model.GetUserCache(user.Id)
+	require.NoError(t, err)
+	require.Equal(t, "default", before.Group)
+	for _, credential := range []string{"", token, legacy} {
+		resp := accessTokenRequest(router, http.MethodPost, path, credential, "", payload)
+		assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, resp.Code)
+	}
+	for _, tc := range []struct{ credential, body string }{
+		{adminSession, payload}, {session, `{"invite_code":"bad!"}`}, {session, `{"invite_code":"MISSING"}`},
+	} {
+		resp := accessTokenRequest(router, http.MethodPost, path, tc.credential, "", tc.body)
+		assert.Contains(t, resp.Body.String(), "Invalid or unavailable invitation code")
+	}
+	resp := accessTokenRequest(router, http.MethodPost, path, session, "", payload)
+	require.JSONEq(t, `{"success":true,"message":"","data":{"group":"vip"}}`, resp.Body.String())
+	after, err := model.GetUserCache(user.Id)
+	require.NoError(t, err)
+	require.Equal(t, "vip", after.Group)
+	resp = accessTokenRequest(router, http.MethodPost, path, session, "", payload)
+	assert.Contains(t, resp.Body.String(), "Invalid or unavailable invitation code")
+	require.NoError(t, model.DB.First(&user, user.Id).Error)
+	assert.Equal(t, "vip", user.Group)
+	assert.Equal(t, 17, user.Quota)
+	assert.Equal(t, admin.Id, user.InviterId)
+	stored, err := model.GetInviteCodeById(code.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.UsedCount)
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeSystem).Find(&logs).Error)
+	require.Len(t, logs, 1)
+	assert.NotContains(t, logs[0].Content+logs[0].Other, code.Code)
+}
+
+func TestApplyInviteCodeAtomicGroupChange(t *testing.T) {
+	setupInviteCodeTestEnv(t)
+	user := model.User{Username: "member", Role: common.RoleCommonUser, AffCode: "member", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&user).Error)
+	codes := []*model.InviteCode{
+		{Code: "NOOP", Group: "default"},
+		{Code: "EXPIRED", Group: "vip", ExpiredTime: common.GetTimestamp() - 1},
+		{Code: "DISABLED", Group: "vip", Status: common.InviteCodeStatusDisabled},
+		{Code: "REMOVED", Group: "removed"},
+		{Code: "FULL", Group: "vip", MaxUses: 1, UsedCount: 1},
+		{Code: "FIRST", Group: "vip"},
+		{Code: "SECOND", Group: "svip"},
+	}
+	require.NoError(t, model.CreateInviteCodes(codes))
+	for _, other := range []model.User{
+		{Username: "disabled", Role: common.RoleCommonUser, AffCode: "disabled", Status: common.UserStatusDisabled},
+		{Username: "custom", Role: common.RoleCommonUser, AffCode: "custom", Group: "DEFAULT", Status: common.UserStatusEnabled},
+	} {
+		require.NoError(t, model.DB.Create(&other).Error)
+		_, err := model.ApplyInviteCode(other.Id, "FIRST")
+		require.ErrorIs(t, err, model.ErrInvalidInviteCode)
+	}
+	for _, code := range codes[:5] {
+		_, err := model.ApplyInviteCode(user.Id, code.Code)
+		require.ErrorIs(t, err, model.ErrInvalidInviteCode)
+		stored, err := model.GetInviteCodeById(code.Id)
+		require.NoError(t, err)
+		assert.Equal(t, code.UsedCount, stored.UsedCount)
+	}
+	var wg sync.WaitGroup
+	results := make([]error, 2)
+	for i, code := range codes[5:] {
+		wg.Go(func() {
+			_, results[i] = model.ApplyInviteCode(user.Id, code.Code)
+		})
+	}
+	wg.Wait()
+	require.NoError(t, model.DB.First(&user, user.Id).Error)
+	successes := 0
+	for i, code := range codes[5:] {
+		stored, err := model.GetInviteCodeById(code.Id)
+		require.NoError(t, err)
+		if results[i] == nil {
+			successes++
+			assert.Equal(t, code.Group, user.Group)
+			assert.Equal(t, 1, stored.UsedCount)
+		} else {
+			assert.ErrorIs(t, results[i], model.ErrInvalidInviteCode)
+			assert.Zero(t, stored.UsedCount)
+		}
+	}
+	assert.Equal(t, 1, successes)
 }

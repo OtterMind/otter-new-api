@@ -1053,6 +1053,17 @@ func TestSharedDefaultChannels(t *testing.T) {
 				ids := decodeListModelsResponse(t, rec)
 				assert.ElementsMatch(t, tc.want, slices.Collect(maps.Keys(ids)), "%+v", tc)
 				for _, name := range names {
+					detail := httptest.NewRecorder()
+					lookup, _ := gin.CreateTestContext(detail)
+					setup(lookup)
+					lookup.Params = gin.Params{{Key: "model", Value: name}}
+					RetrieveModel(lookup, constant.ChannelTypeOpenAI)
+					if slices.Contains(tc.want, name) {
+						assert.Contains(t, detail.Body.String(), fmt.Sprintf(`"id":%q`, name))
+					} else {
+						assert.Contains(t, detail.Body.String(), "model_not_found")
+					}
+
 					res := httptest.NewRecorder()
 					c, _ := gin.CreateTestContext(res)
 					setup(c)

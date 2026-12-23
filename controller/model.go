@@ -383,9 +383,10 @@ func EnabledListModels(c *gin.Context) {
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
 	groups, err := getModelListGroups(c)
-	aiModel, known := openAIModelsMap[modelId]
-	if known && err == nil && requestModelListPolicy(c).allows(modelId) &&
+	if err == nil && requestModelListPolicy(c).allows(modelId) &&
 		slices.Contains(service.GetGroupsEnabledModels(groups.ownerGroups), modelId) {
+		owners := getPreferredModelOwners([]string{modelId}, groups.ownerGroups)
+		aiModel := buildOpenAIModel(modelId, owners)
 		switch modelType {
 		case constant.ChannelTypeAnthropic:
 			c.JSON(200, dto.AnthropicModel{
